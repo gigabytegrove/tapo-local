@@ -98,7 +98,7 @@ class DL100ProvisioningTests(unittest.TestCase):
             b'{"deviceModel":"DL100","deviceId":"one"},'
             b'{"deviceModel":"DL100","deviceId":"two"}]}}')
         with patch.object(auth, "_request", return_value=(200, {}, payload)):
-            with self.assertRaisesRegex(auth.DL100ProvisioningError, "Multiple or no DL100"):
+            with self.assertRaisesRegex(auth.DL100ProvisioningError, "Multiple or no supported Tapo locks found"):
                 auth._resolve_device_id("test-token", None)
 
     def test_list_owned_dl100s_returns_all_ids_for_multiple_locks(self):
