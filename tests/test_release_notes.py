@@ -73,9 +73,10 @@ class ReleaseNotesTests(unittest.TestCase):
         for label in (
             "github/stars/", "github/forks/", "github/issues/",
             "github/v/release/", "github/license/", "paypal.me/gigabytegrove",
-            "hacs_repository.svg", "repository-health.yml/badge.svg",
+            "hacs_repository.svg",
         ):
             self.assertIn(label, readme)
+        self.assertNotIn("/actions/workflows/", readme)
         self.assertIn("python-kasa>=0.11.0.1", readme)
         self.assertTrue(any(
             requirement.startswith("python-kasa>=0.11.0.1")
