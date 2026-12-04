@@ -47,6 +47,8 @@ from .const import (
     TRANSPORT_SMART,
     TRANSPORT_XOR,
     is_supported_lock_model,
+    is_experimental_lock_model,
+    is_experimental_dlklap_discovery,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .discovery import async_targeted_tdp_discovery
@@ -382,6 +384,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         if (
                             is_supported_lock_model(model)
                             and dtype == "SMART.TAPOLOCK"
+                            and (
+                                not is_experimental_lock_model(model)
+                                or is_experimental_dlklap_discovery(discovery)
+                            )
                         ):
                             # A stable local ID can match an existing lock
                             # even after DHCP address changes. Never renew it
@@ -708,6 +714,8 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                         for item in cloud_devices
                         if item["device_id"] not in registered
+                        and is_experimental_lock_model(item.get("model"))
+                        == is_experimental_lock_model(self._pending_dl100.get("model"))
                     }
                     if not choices:
                         errors["base"] = "dl100_no_unconfigured_locks"

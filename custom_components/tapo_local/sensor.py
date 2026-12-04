@@ -18,6 +18,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import safe_raw_lock_status
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
 from .kasa_feature_entity import MANUAL_FEATURE_IDS, TPLinkKasaFeatureEntity
@@ -34,6 +35,8 @@ async def async_setup_entry(
 
     if coordinator.is_lock:
         entities.append(TPLinkDL100BatterySensor(coordinator))
+        if coordinator.device.read_only:
+            entities.append(TPLinkExperimentalRawStatusSensor(coordinator))
         if coordinator.sysinfo.get("rssi") is not None:
             entities.append(TPLinkDL100RssiSensor(coordinator))
         async_add_entities(entities)
@@ -216,3 +219,16 @@ class TPLinkFeatureSensor(TPLinkKasaFeatureEntity, SensorEntity):
         if isinstance(value, (str, int, float, date, datetime)) or value is None:
             return value
         return str(value)
+
+
+class TPLinkExperimentalRawStatusSensor(TPLinkLocalEntity, SensorEntity):
+    """Uninterpreted bolt-state code for community qualification."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
+        super().__init__(coordinator, key="raw_lock_status", name="Raw lock status")
+
+    @property
+    def native_value(self):
+        return safe_raw_lock_status(self.coordinator.sysinfo.get("lock_status"))

@@ -35,6 +35,16 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("New feature", result)
         self.assertNotIn("Old feature", result)
 
+    def test_nightly_prerelease_is_rendered_separately(self):
+        source = (
+            "## 1.2.0-beta\n\n- Nightly feature\n\n"
+            "## 1.1.0\n\n- Stable feature\n"
+        )
+        result = notes.render_release_notes("1.2.0-beta", source)
+        self.assertIn("Nightly feature", result)
+        self.assertNotIn("Stable feature", result)
+        self.assertNotIn("Nightly feature", notes.render_release_notes("1.1.0", source))
+
     def test_missing_blank_duplicate_and_invalid_versions_fail(self):
         for version, content in (
             ("1.0.0", "## 2.0.0\n- Other"),

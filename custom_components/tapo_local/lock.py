@@ -19,7 +19,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up DL100 lock entity."""
     coordinator: TPLinkLocalCoordinator = entry.runtime_data
-    if coordinator.is_lock:
+    if coordinator.is_lock and not coordinator.device.read_only:
         async_add_entities([TPLinkDL100Lock(coordinator)])
 
 
@@ -32,6 +32,8 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
 
     @property
     def is_locked(self) -> bool | None:
+        if self.coordinator.device.read_only:
+            return None
         status = self.coordinator.sysinfo.get("lock_status")
         if status == 0:
             return True
@@ -41,6 +43,8 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
 
     @property
     def is_jammed(self) -> bool | None:
+        if self.coordinator.device.read_only:
+            return None
         status = self.coordinator.sysinfo.get("lock_status")
         return status in (3, 4) if status is not None else None
 

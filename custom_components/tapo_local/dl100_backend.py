@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from .const import VERIFIED_LOCK_MODELS, lock_base_model
 from .errors import TPLinkLocalRuntimeError
 
 SESSION_COOKIE_NAME = "TP_SESSIONID"
@@ -189,10 +190,15 @@ class DL100LocalDevice:
         # DL100 and DL130 share this DLKLAP runtime; keep the configured model
         # as the fallback when the lock omits it from its running info.
         self.model = str(model or "DL100")
+        self._read_only = lock_base_model(self.model) not in VERIFIED_LOCK_MODELS
         self._session = DL100LocalSession.from_state(session_state)
         self._session_saver = session_saver
         self._session_refresher = session_refresher
         self._request_lock = asyncio.Lock()
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
 
     def export_session(self) -> dict[str, Any]:
         return self._session.export()
@@ -249,6 +255,8 @@ class DL100LocalDevice:
     ) -> dict[str, Any]:
         """Run an encrypted request, automatically reauthenticating once if needed."""
         async with self._request_lock:
+            if self.read_only and method not in {"getLockStatus", "getDeviceRunningInfo"}:
+                raise DL100LocalError("Experimental lock: only read-only queries are permitted")
             for attempt in range(2):
                 request: dict[str, Any] = {"method": method}
                 if params is not None:
@@ -346,11 +354,16 @@ class DL100LocalDevice:
             self._merge_result(sysinfo, result)
 
         sysinfo.setdefault("model", self.model)
+        # Never enable writes from a response on an experimental entry.
+        if lock_base_model(sysinfo["model"]) not in VERIFIED_LOCK_MODELS:
+            self._read_only = True
         sysinfo.setdefault("mic_type", "SMART.TAPOLOCK")
         return {"sysinfo": sysinfo}
 
     async def set_lock(self, locked: bool) -> None:
         """Set the physical bolt and verify the resulting lock state locally."""
+        if self.read_only:
+            raise DL100LocalError("Experimental lock: bolt control is disabled")
         target_status = 0 if locked else 1
         action = "LOCK" if locked else "UNLOCK"
 

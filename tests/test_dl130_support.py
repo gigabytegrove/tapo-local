@@ -48,7 +48,7 @@ class LockModelTests(unittest.TestCase):
         for model in ("DL100", "DL100(US)", "DL130", "DL130(US)", "dl130(us)"):
             with self.subTest(model=model):
                 self.assertTrue(const.is_supported_lock_model(model))
-        for model in ("", "DL110", "DL1300", "KS200(US)", "XDL130"):
+        for model in ("", "DL105", "DL1300", "KS200(US)", "XDL130"):
             with self.subTest(model=model):
                 self.assertFalse(const.is_supported_lock_model(model))
 
@@ -77,7 +77,7 @@ class DL130DiscoveryTests(unittest.TestCase):
     def test_unsupported_lock_model_is_ignored(self) -> None:
         self.assertIsNone(
             scan._candidate_from_packet(
-                self._packet("DL110(US)"), 20002, "172.20.0.105"
+                self._packet("DL105(US)"), 20002, "172.20.0.105"
             )
         )
 

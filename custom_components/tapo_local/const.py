@@ -24,7 +24,9 @@ TRANSPORT_DLKLAP = "dlklap"
 # Tapo locks that speak the DL100 local DLKLAP protocol (SMART.TAPOLOCK on
 # HTTP port 80). The DL130 reports device_model "DL130(US)" and uses the same
 # handshake, getLockStatus/getDeviceRunningInfo methods and lock_status values.
-SUPPORTED_LOCK_MODELS = ("DL100", "DL130")
+VERIFIED_LOCK_MODELS = ("DL100", "DL130")
+EXPERIMENTAL_LOCK_MODELS = ("DL110",)
+SUPPORTED_LOCK_MODELS = VERIFIED_LOCK_MODELS + EXPERIMENTAL_LOCK_MODELS
 
 
 def lock_base_model(model: object) -> str:
@@ -78,3 +80,35 @@ PIR_MODULE = "smartlife.iot.PIR"
 DL100_SESSION_IMPORT = ".storage/tapo_local_dl100_session_import.json"
 DL100_SESSION_STORE_VERSION = 2
 KASA_CREDENTIAL_STORE_VERSION = 1
+
+
+def is_experimental_lock_model(model: object) -> bool:
+    return lock_base_model(model) in EXPERIMENTAL_LOCK_MODELS
+
+
+def is_experimental_dlklap_discovery(identity: dict) -> bool:
+    """Require explicit DLKLAP over HTTP port 80 for experimental locks."""
+    scheme = identity.get("mgt_encrypt_schm")
+    return (
+        is_experimental_lock_model(identity.get("device_model"))
+        and identity.get("device_type") == "SMART.TAPOLOCK"
+        and isinstance(scheme, dict)
+        and str(scheme.get("encrypt_type") or "").upper() == "DLKLAP"
+        and str(scheme.get("http_port")) == "80"
+        and scheme.get("is_support_https", False) is False
+    )
+
+
+def safe_raw_lock_status(value: object) -> int | str | None:
+    """Expose a bounded status scalar, not arbitrary device response data."""
+    if type(value) is int and 0 <= value <= 255:
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"locked", "unlocked", "jammed", "locking", "unlocking"}:
+            return normalized
+        if normalized.isascii() and normalized.isdecimal() and len(normalized) <= 3:
+            code = int(normalized)
+            if code <= 255:
+                return code
+    return None

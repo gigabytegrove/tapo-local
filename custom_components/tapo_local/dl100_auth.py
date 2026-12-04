@@ -245,7 +245,7 @@ def _resolve_device_id(token: str, preferred_device_id: str | None) -> str:
     found = _owned_dl100_list(token)
     if len(found) != 1:
         raise DL100ProvisioningError(
-            "Multiple or no DL100/DL130 locks found; select the correct lock from "
+            "Multiple or no supported Tapo locks found; select the correct lock from "
             "the owner-account list before starting a session",
             stage="cloud_device",
         )
