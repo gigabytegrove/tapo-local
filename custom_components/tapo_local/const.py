@@ -4,6 +4,8 @@ DOMAIN = "tapo_local"
 NAME = "Tapo Local"
 
 CONF_POLL_INTERVAL = "poll_interval"
+CONF_AUTO_RECOVERY = "auto_recovery"
+CONF_RECOVERY_NETWORK = "recovery_network"
 CONF_TRANSPORT = "transport"
 CONF_SESSION = "session"
 CONF_DEVICE_FAMILY = "device_family"
