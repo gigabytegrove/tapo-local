@@ -219,7 +219,7 @@ DL130-only features such as palm-vein and fingerprint enrollment, the keypad and
 
 ## Tapo DL110 — experimental development branch
 
-DL110 support is under investigation. The experimental branch accepts explicit DLKLAP/HTTP port 80 discovery, attempts existing session authorization and reads raw bolt status and battery data. It does not expose a controllable lock entity or permit write commands. No DL110 physical validation has been completed. HTTPS/AES variants are not supported by this experiment. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+DL110 support is under investigation. The 0.7.11-beta nightly accepts explicit DLKLAP/HTTP port 80 discovery, attempts existing session authorization and reads raw bolt status and battery data. It does not expose a controllable lock entity or permit write commands. No DL110 physical validation has been completed. HTTPS/AES variants are not supported by this experiment. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
 ## Not yet advertised
 
