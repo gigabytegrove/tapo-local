@@ -239,6 +239,7 @@ async def async_scan_local_devices(
     target: str = DEFAULT_DISCOVERY_TARGET,
     *,
     progress_callback: Callable[[float], Any] | None = None,
+    lock_only: bool = False,
 ) -> list[dict[str, str]]:
     """Scan an approved CIDR incrementally without materializing 65k tasks.
 
@@ -261,6 +262,8 @@ async def async_scan_local_devices(
         (20002, _build_tdp_packet()),
         (20004, _build_tdp_packet()),
     )
+    if lock_only:
+        probes = tuple(probe for probe in probes if probe[0] in (20002, 20004))
     discovered: dict[str, dict[str, str]] = {}
     finished = asyncio.Event()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -294,7 +297,7 @@ async def async_scan_local_devices(
                 for index, host in enumerate(targets, start=1):
                     address = str(host)
                     sent += await _send(sock, address, probes)
-                    if address != broadcast_target and address not in discovered:
+                    if not lock_only and address != broadcast_target and address not in discovered:
                         pending.add(asyncio.create_task(_tcp_probe_legacy(address)))
                     if len(pending) >= 64:
                         done, pending = await asyncio.wait(
