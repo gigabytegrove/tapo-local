@@ -30,6 +30,8 @@ from .const import (
     CONF_HTTP_PORT,
     CONF_LOGIN_VERSION,
     CONF_POLL_INTERVAL,
+    CONF_AUTO_RECOVERY,
+    CONF_RECOVERY_NETWORK,
     CONF_SESSION,
     CONF_TRANSPORT,
     DEFAULT_LOCK_POLL_INTERVAL,
@@ -49,10 +51,13 @@ from .const import (
     is_supported_lock_model,
     is_experimental_lock_model,
     is_experimental_dlklap_discovery,
+    VERIFIED_LOCK_MODELS,
+    lock_base_model,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .discovery import async_targeted_tdp_discovery
 from .network_scan import async_scan_selected_networks, validate_discovery_target
+from .lock_recovery import validate_recovery_network
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -1363,39 +1368,54 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return TPLinkLocalOptionsFlow()
 
 
-class TPLinkLocalOptionsFlow(config_entries.OptionsFlow):
-    """Options flow."""
+class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Options flow; Home Assistant reloads once after options changes."""
 
     async def async_step_init(
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Manage options."""
+        """Manage polling and bounded automatic lock address recovery."""
+        is_lock = self.config_entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
+        can_recover = is_lock and lock_base_model(
+            self.config_entry.data.get("model")
+        ) in VERIFIED_LOCK_MODELS
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            if can_recover:
+                try:
+                    user_input = {
+                        **user_input,
+                        CONF_RECOVERY_NETWORK: validate_recovery_network(
+                            user_input.get(CONF_RECOVERY_NETWORK, "")
+                        ),
+                    }
+                except ValueError:
+                    errors[CONF_RECOVERY_NETWORK] = "invalid_recovery_network"
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={**self.config_entry.options, **user_input}
+                )
 
-        default = (
-            DEFAULT_LOCK_POLL_INTERVAL
-            if self.config_entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
-            else DEFAULT_POLL_INTERVAL
-        )
-        current = int(
-            self.config_entry.options.get(
-                CONF_POLL_INTERVAL,
-                default,
-            )
-        )
-
-        schema = vol.Schema(
-            {
+        values = user_input if user_input is not None else self.config_entry.options
+        default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
+        fields = {
+            vol.Required(
+                CONF_POLL_INTERVAL, default=int(values.get(CONF_POLL_INTERVAL, default))
+            ): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
+            ),
+        }
+        if can_recover:
+            fields.update({
                 vol.Required(
-                    CONF_POLL_INTERVAL,
-                    default=current,
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
-                ),
-            }
+                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, False))
+                ): bool,
+                vol.Optional(
+                    CONF_RECOVERY_NETWORK, default=str(values.get(CONF_RECOVERY_NETWORK, ""))
+                ): cv.string,
+            })
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema(fields), errors=errors
         )
-
-        return self.async_show_form(step_id="init", data_schema=schema)
