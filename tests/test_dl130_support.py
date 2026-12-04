@@ -45,10 +45,10 @@ class LockModelTests(unittest.TestCase):
         self.assertEqual(const.lock_base_model(None), "")
 
     def test_supported_models(self) -> None:
-        for model in ("DL100", "DL100(US)", "DL130", "DL130(US)", "dl130(us)"):
+        for model in ("DL100", "DL100(US)", "DL130", "DL130(US)", "dl130(us)", "DL105", "DL105(US)", "DL110", "DL110(US)"):
             with self.subTest(model=model):
                 self.assertTrue(const.is_supported_lock_model(model))
-        for model in ("", "DL105", "DL1300", "KS200(US)", "XDL130"):
+        for model in ("", "DL1050", "DL1300", "KS200(US)", "XDL130"):
             with self.subTest(model=model):
                 self.assertFalse(const.is_supported_lock_model(model))
 

@@ -1,31 +1,127 @@
-# DL110 experimental qualification
+# DL105 and DL110 experimental qualification
 
-Tapo Local 0.7.11-beta is a nightly development build combining DL130 support and experimental DL110 qualification. It is not a stable release. There has been no DL110 physical validation yet.
+## WARNING — TESTING ONLY
+
+The 0.7.11-beta.2 development build contains experimental support
+for DL105 and DL110.
+
+Neither model is production supported by this implementation.
+Do not rely on Home Assistant status or commands as proof that
+a door is secured. Do not use these locks in security-critical
+automations until hardware qualification is complete.
 
 ## Scope
 
-- Discovery requires SMART.TAPOLOCK, DL110 (including regional suffixes), and explicit DLKLAP over HTTP port 80. HTTPS/AES and ambiguous advertisements are not accepted.
-- Setup attempts the existing owner-account DLKLAP authorization. TP-Link cloud access may be required for initial setup and session renewal.
-- Normal polling uses the local network. Battery and low-battery sensors are attempted; the diagnostic Raw lock status sensor reports bounded numeric codes or recognized status strings without interpreting them as verified physical positions.
-- DL110 does not expose a controllable lock entity. The backend also rejects write methods. Do not use it for security automations or rely on raw status as proof that a door is secured.
+- Explicit SMART.TAPOLOCK / DLKLAP over HTTP port 80 discovery.
+- Unique device ID or MAC matching against the Tapo owner account.
+- Local encrypted polling and battery reporting.
+- Owner-confirmed physical bolt-state calibration.
+- Optional experimental lock and unlock commands.
+- Authenticated response and device identity verification.
+- Bounded post-command status verification.
+- No automatic experimental command replay.
+- Existing local session persistence and read-side recovery.
 
-## Test installation
+Automatic IP recovery remains restricted to DL100 and DL130.
 
-1. Use a separate test Home Assistant instance if possible. Back up Home Assistant and its existing custom integration before changing code. Do not pair the same physical lock to two instances simultaneously; doing so can invalidate sessions.
-2. Once published, select v0.7.11-beta in the HACS Tapo Local repository's Redownload version selector. If not visible, refresh repository information and check prerelease versions. Alternatively, download the source archive from the dev branch at https://github.com/gigabytegrove/tapo-local/archive/refs/heads/dev.zip .
-3. For manual installation only, replace custom_components/tapo_local with the matching directory from the archive. Preserve existing config entries and private storage. Restart Home Assistant after either installation method.
-4. Add the DL110 by its LAN IP through Tapo Local. Select only the matching DL110 on the owner account. If it cannot be discovered or authorization fails, stop and report the stage.
-5. Keep the door open and operate the bolt physically using the thumbturn. Record the raw diagnostic sensor value when fully locked and fully unlocked, after allowing polling to refresh. Repeat each observation twice. Do not force a jam or send network write commands.
-6. Record battery percentage, whether the raw sensor updates, and whether the integration recovers after a normal Home Assistant restart. Do not force session expiration or remove working lock entries.
+## Installation
 
-## Report to issue #8
+1. Back up Home Assistant.
+2. Use the matching 0.7.11-beta.2 prerelease once published.
+3. Prefer a separate test installation and a non-critical door.
+4. Never authorize the same physical lock from two active
+   Tapo Local installations simultaneously.
+5. Preserve existing working device entries and private storage.
+
+## Calibration
+
+Keep the door open throughout testing.
+
+During setup, or afterward through Configure, observe:
+
+1. Fully locked.
+2. Fully unlocked.
+3. Fully locked again.
+
+Tapo Local reads each position twice. A different or inconsistent
+reading prevents calibration from completing.
+
+Calibration does not enable control automatically.
+
+For this initial test implementation, commands require confirmed
+locked=0 and unlocked=1. Other mappings may be displayed as
+read-only status but are not authorized for commands.
+
+## Experimental control
+
+Open Configure and enable:
+
+**Enable experimental lock/unlock — TESTING ONLY**
+
+After the integration reloads, a controllable lock entity will
+be available when the required calibration and identity are valid.
+
+With the door open:
+
+1. Verify the initial physical bolt position.
+2. Send one lock or unlock command.
+3. Observe the physical bolt and the reported state.
+4. Repeat in the opposite direction.
+5. Stop immediately if the reported and physical states differ.
+
+Commands require authenticated response signatures and a matching
+device identity. Some firmware variants may not supply compatible
+evidence. If verification fails, report the error rather than
+bypassing the guard.
+
+A command that has an uncertain outcome is never automatically
+replayed. Check the bolt physically before attempting another
+command.
+
+## Session recovery tests
+
+Normal read-side polling can attempt existing session recovery.
+Report whether the lock continues to operate after a normal
+Home Assistant restart or natural session expiration.
+
+Do not deliberately corrupt the saved session or publish its
+contents. Controlled forced-expiration testing should be coordinated
+with the maintainer.
+
+## Report all errors
+
+Report to:
 
 https://github.com/gigabytegrove/tapo-local/issues/8
 
-Include the exact hardware revision, firmware, Home Assistant version, experimental commit or archive version, discovery result, authorization stage if it failed, raw code for each manually observed position, battery reading and restart behavior. If possible include sanitized discovery metadata: device_model, device_type, encrypt_type, http_port and is_support_https.
+Include:
 
-Never post passwords, email addresses, tokens, cookies, control keys, complete session dumps, full cloud responses, serial numbers or device IDs.
+- Device model and regional variant.
+- Firmware and hardware revision.
+- Home Assistant Core version.
+- Tapo Local version.
+- Discovery and authentication outcome.
+- Physical locked and unlocked raw codes.
+- Whether calibration completed.
+- Whether experimental control was enabled.
+- The requested command and actual physical result.
+- Exact sanitized error messages.
+- Battery and restart behavior.
+- Sanitized lock diagnostics, after inspecting them locally.
+
+Never include passwords, account email addresses, MAC addresses,
+device IDs, serial numbers, cookies, control keys, tokens, or
+session files.
 
 ## Reverting
 
-Remove only the experimental DL110 config entry before reverting to a stable integration that lacks the experimental write guard. Redownload the previous stable version in HACS or restore the previous integration files, then restart Home Assistant. Preserve other devices and their saved sessions. If you encounter unexpected behavior, stop testing and use the physical lock normally.
+Disable experimental control through Configure first.
+
+Before returning to a release without experimental write protection,
+remove only the experimental DL105/DL110 entry. Preserve verified
+devices and their saved sessions.
+
+## Attribution
+
+Thanks to @momoz for the DL105/DL110 reference implementation,
+calibration approach, and DL110 hardware observations in issue #8.

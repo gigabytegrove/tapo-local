@@ -58,6 +58,13 @@
         "data": {
           "dl100_cloud_device": "Tapo account lock"
         }
+      },
+      "initial_lock_calibration": {
+        "title": "Experimental lock calibration — testing only",
+        "description": "Step {step} of 3. Keep the door open. Manually move the bolt to {position} and wait for movement to stop. Confirm to read the local status. No lock or unlock command is sent during calibration.",
+        "data": {
+          "action": "Calibration action"
+        }
       }
     },
     "error": {
@@ -83,12 +90,15 @@
       "dl100_control_key_failed": "The DL100/DL130 control-key request failed. Check the error code in Home Assistant logs. If you have multiple locks, repeat setup and choose the lock matching this IP from the account list.",
       "dl100_local_handshake_failed": "DL100/DL130 local encrypted handshake failed. Check that the lock is awake and reachable on TCP port 80; Home Assistant logs identify the failed handshake.",
       "dl100_control_key_account_mismatch": "DL100/DL130 control-key rejected (15033). TP-Link reports an owner-account or handshake challenge mismatch. Use the lock's original Tapo owner account, not a shared account. If this lock already exists in Tapo Local, keep its existing session and use Reconfigure instead of adding it again.",
-      "dl100_no_unconfigured_locks": "This Tapo owner account has no unconfigured DL100/DL130 devices available. Existing locks are excluded; use their current integration entries."
+      "dl100_no_unconfigured_locks": "This Tapo owner account has no unconfigured DL100/DL130 devices available. Existing locks are excluded; use their current integration entries.",
+      "experimental_identity_unverified": "The experimental lock could not be uniquely matched to the owner account using its device ID or MAC address. No session was started.",
+      "calibration_read_failed": "The observed bolt state was not consistent. Check its physical position and retry, or skip calibration."
     },
     "abort": {
       "already_configured": "This Tapo/Kasa device is already added. Open the existing integration entry to manage or reconfigure it; adding a second entry can invalidate the DL100/DL130 session.",
       "no_devices_found": "No devices are available from this scan; restart setup to try again.",
-      "scan_not_started": "No scan is currently running. Restart the integration setup to scan again."
+      "scan_not_started": "No scan is currently running. Restart the integration setup to scan again.",
+      "experimental_identity_unverified": "The experimental lock identity could not be verified."
     },
     "progress": {
       "scanning": "Scanning the requested network for Tapo/Kasa devices"
@@ -101,16 +111,31 @@
         "data": {
           "poll_interval": "Polling interval (seconds)",
           "auto_recovery": "Automatically recover lock IP address (experimental)",
-          "recovery_network": "Recovery network (optional private /24 or smaller CIDR)"
+          "recovery_network": "Recovery network (optional private /24 or smaller CIDR)",
+          "calibrate_lock_status": "Calibrate or recalibrate lock status",
+          "experimental_lock_control": "Enable experimental lock/unlock — TESTING ONLY"
         },
         "data_description": {
           "auto_recovery": "After repeated connection failures, try to find the same verified lock without re-pairing. Off by default.",
-          "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller."
+          "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller.",
+          "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. This does not enable lock or unlock commands.",
+          "experimental_lock_control": "WARNING: DL105/DL110 control is experimental, not production supported, and may fail or report an uncertain outcome. Test only with the door open and physical access to the lock. Do not use security automations. Report all errors to github.com/gigabytegrove/tapo-local/issues/8."
+        }
+      },
+      "calibrate_lock_status": {
+        "title": "Calibrate lock status",
+        "description": "Step {step} of 3. With the door open, manually move the bolt to {position}. Confirm only after movement has stopped. Tapo Local will read the lock without sending a command.",
+        "data": {
+          "confirm": "I have confirmed the physical bolt position"
         }
       }
     },
     "error": {
-      "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank."
+      "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank.",
+      "calibration_identity": "The existing lock identity could not be verified. Calibration was not changed.",
+      "calibration_confirmation": "Confirm the physical bolt position before continuing.",
+      "calibration_read_failed": "The lock did not report a consistent expected position. Check the physical bolt and retry.",
+      "experimental_calibration_required": "Complete calibration first. Experimental commands currently require confirmed locked=0 and unlocked=1 status codes and a matching saved device identity."
     }
   },
   "issues": {

@@ -117,5 +117,92 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(device.read_only)
 
 
+class CommunityPortTests(unittest.IsolatedAsyncioTestCase):
+    def test_dl105_requires_explicit_dlklap(self):
+        advertised = identity({
+            "encrypt_type": "DLKLAP",
+            "http_port": 80,
+        })
+        advertised["device_model"] = "DL105(US)"
+
+        self.assertTrue(
+            const.is_experimental_dlklap_discovery(advertised)
+        )
+
+        candidate = scan._candidate_from_packet(
+            packet(advertised),
+            20002,
+            "192.0.2.105",
+        )
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate["model"], "DL105")
+
+        advertised["mgt_encrypt_schm"] = {
+            "encrypt_type": "AES",
+            "http_port": 443,
+        }
+
+        self.assertFalse(
+            const.is_experimental_dlklap_discovery(advertised)
+        )
+
+    async def test_dl105_remains_read_only(self):
+        device = backend.DL100LocalDevice(
+            "192.0.2.105",
+            session_state=session(),
+            model="DL105(US)",
+        )
+
+        self.assertTrue(device.read_only)
+
+        with patch.object(device, "_post_sync") as post:
+            for locked in (True, False):
+                with self.assertRaises(backend.DL100LocalError):
+                    await device.set_lock(locked)
+
+            with self.assertRaises(backend.DL100LocalError):
+                await device.request(
+                    "setLockStatus",
+                    {"lock_status": 0, "sa_user_id": "local_1"},
+                )
+
+            post.assert_not_called()
+
+    async def test_running_info_cannot_override_bolt_status(self):
+        for model in ("DL105", "DL110"):
+            with self.subTest(model=model):
+                device = backend.DL100LocalDevice(
+                    "192.0.2.110",
+                    session_state=session(),
+                    model=model,
+                )
+
+                device.request = AsyncMock(side_effect=[
+                    {"lock_status": 0},
+                    {"lock_status": 1, "battery": 85},
+                ])
+
+                state = await device.get_state()
+                self.assertEqual(state["sysinfo"]["lock_status"], 0)
+                self.assertEqual(state["sysinfo"]["battery"], 85)
+                self.assertTrue(device.read_only)
+
+    async def test_missing_status_is_not_filled_from_metadata(self):
+        device = backend.DL100LocalDevice(
+            "192.0.2.110",
+            session_state=session(),
+            model="DL110",
+        )
+
+        device.request = AsyncMock(side_effect=[
+            {},
+            {"lock_status": 0, "battery": 85},
+        ])
+
+        state = await device.get_state()
+        self.assertNotIn("lock_status", state["sysinfo"])
+        self.assertEqual(state["sysinfo"]["battery"], 85)
+
+
 if __name__ == "__main__":
     unittest.main()

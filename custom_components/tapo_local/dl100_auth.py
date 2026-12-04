@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .const import is_supported_lock_model
+from .lock_identity import extract_mac
 
 SESSION_COOKIE_NAME = "TP_SESSIONID"
 
@@ -218,7 +219,11 @@ def _owned_dl100_list(token: str) -> list[dict[str, str]]:
         alias = _decode_alias(
             str(item.get("alias") or item.get("deviceName") or "")
         ) or model or "Tapo lock"
-        found[device_id] = {"device_id": device_id, "alias": alias[:90], "model": model}
+        record = {"device_id": device_id, "alias": alias[:90], "model": model}
+        mac = extract_mac(item)
+        if mac is not None:
+            record["mac"] = mac
+        found[device_id] = record
     return sorted(found.values(), key=lambda x: (x["alias"].casefold(), x["device_id"]))
 
 

@@ -18,7 +18,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import safe_raw_lock_status
+from .const import is_experimental_lock_model, lock_base_model, safe_raw_lock_status
+from .lock_calibration import calibrated_label
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
 from .kasa_feature_entity import MANUAL_FEATURE_IDS, TPLinkKasaFeatureEntity
@@ -37,6 +38,8 @@ async def async_setup_entry(
         entities.append(TPLinkDL100BatterySensor(coordinator))
         if coordinator.device.read_only:
             entities.append(TPLinkExperimentalRawStatusSensor(coordinator))
+            if is_experimental_lock_model(entry.data.get("model")):
+                entities.append(TPLinkCalibratedStatusSensor(coordinator))
         if coordinator.sysinfo.get("rssi") is not None:
             entities.append(TPLinkDL100RssiSensor(coordinator))
         async_add_entities(entities)
@@ -230,5 +233,48 @@ class TPLinkExperimentalRawStatusSensor(TPLinkLocalEntity, SensorEntity):
         super().__init__(coordinator, key="raw_lock_status", name="Raw lock status")
 
     @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.lock_status_is_fresh
+        )
+
+    @property
     def native_value(self):
+        if not self.available:
+            return None
         return safe_raw_lock_status(self.coordinator.sysinfo.get("lock_status"))
+
+
+class TPLinkCalibratedStatusSensor(TPLinkLocalEntity, SensorEntity):
+    """Read-only physical position inferred from owner-confirmed observations."""
+
+    _attr_icon = "mdi:lock"
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
+        super().__init__(coordinator, key="lock_status", name="Lock status")
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.lock_status_is_fresh
+            and self.coordinator.device.read_only
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        if not self.available:
+            return None
+
+        entry = self.coordinator.entry
+
+        if lock_base_model(self.coordinator.model) != lock_base_model(
+            entry.data.get("model")
+        ):
+            return None
+
+        return calibrated_label(
+            entry,
+            self.coordinator.sysinfo.get("lock_status"),
+        )

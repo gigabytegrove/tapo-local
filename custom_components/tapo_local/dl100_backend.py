@@ -22,7 +22,8 @@ from urllib.parse import urlencode
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from .const import VERIFIED_LOCK_MODELS, lock_base_model
+from .const import VERIFIED_LOCK_MODELS, lock_base_model, is_experimental_lock_model
+from .lock_identity import stable_id, normalize_mac, runtime_identity_matches
 from .errors import TPLinkLocalRuntimeError
 
 SESSION_COOKIE_NAME = "TP_SESSIONID"
@@ -197,10 +198,43 @@ class DL100LocalDevice:
         self._session_refresher = session_refresher
         self._request_lock = asyncio.Lock()
         self._require_response_signature = False
+        self._experimental_command_lock = asyncio.Lock()
+        self.expected_device_id: str | None = None
+        self.expected_mac: str | None = None
+        self._experimental_gate: Callable[[], bool] | None = None
+        self.experimental_last_result = "not_attempted"
 
     @property
     def read_only(self) -> bool:
         return self._read_only
+
+    def configure_experimental_identity(
+        self,
+        *,
+        expected_id: str,
+        expected_mac: str | None = None,
+        control_gate: Callable[[], bool] | None = None,
+    ) -> None:
+        """Bind the experimental runtime to the authorized owner device."""
+
+        if not is_experimental_lock_model(self.model):
+            return
+
+        self.expected_device_id = stable_id(expected_id)
+        self.expected_mac = normalize_mac(expected_mac)
+        self._experimental_gate = control_gate
+
+    @property
+    def experimental_control_enabled(self) -> bool:
+        """The generic experimental write guard always remains active."""
+
+        return bool(
+            self.read_only
+            and is_experimental_lock_model(self.model)
+            and self.expected_device_id
+            and self._experimental_gate is not None
+            and self._experimental_gate()
+        )
 
     def export_session(self) -> dict[str, Any]:
         return self._session.export()
@@ -255,10 +289,44 @@ class DL100LocalDevice:
         method: str,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Run an encrypted request, automatically reauthenticating once if needed."""
+        """Run a normal local request with existing session recovery."""
+
+        return await self._request(
+            method,
+            params,
+        )
+
+    async def _request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        experimental_target: int | None = None,
+        require_signature: bool = False,
+        allow_renewal: bool = True,
+    ) -> dict[str, Any]:
+        """Execute a guarded request; experimental writes never replay."""
+
         async with self._request_lock:
-            if self.read_only and method not in {"getLockStatus", "getDeviceRunningInfo"}:
-                raise DL100LocalError("Experimental lock: only read-only queries are permitted")
+            if self.read_only:
+                if method not in {"getLockStatus", "getDeviceRunningInfo"}:
+                    if (
+                        method != "setLockStatus"
+                        or type(experimental_target) is not int
+                        or experimental_target not in (0, 1)
+                        or not self.experimental_control_enabled
+                        or not require_signature
+                        or allow_renewal
+                        or not isinstance(params, dict)
+                        or set(params) != {"lock_status", "sa_user_id"}
+                        or type(params["lock_status"]) is not int
+                        or params["lock_status"] != experimental_target
+                        or params["sa_user_id"] != "local_1"
+                    ):
+                        raise DL100LocalError(
+                            "Experimental lock: direct write request refused"
+                        )
+
             for attempt in range(2):
                 request: dict[str, Any] = {"method": method}
                 if params is not None:
@@ -281,7 +349,7 @@ class DL100LocalDevice:
                     ) from exc
 
                 if status == 403:
-                    if attempt == 0 and self._session_refresher is not None:
+                    if allow_renewal and attempt == 0 and self._session_refresher is not None:
                         await self._refresh_session(
                             "DL100 rejected the saved local session (HTTP 403)"
                         )
@@ -295,14 +363,16 @@ class DL100LocalDevice:
                     )
 
                 try:
-                    if self._require_response_signature:
+                    if self._require_response_signature or require_signature:
                         expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
                         if len(raw) < 48 or not hmac.compare_digest(raw[:32], expected):
-                            _LOGGER.debug("Address recovery response signature was not verified")
-                            raise DL100SessionError("Address recovery could not authenticate the response signature")
+                            _LOGGER.debug("DLKLAP response signature was not verified")
+                            raise DL100SessionError(
+                                "DLKLAP could not authenticate the response signature"
+                            )
                     decoded = self._session.decrypt(raw)
                 except DL100SessionError as exc:
-                    if attempt == 0 and self._session_refresher is not None:
+                    if allow_renewal and attempt == 0 and self._session_refresher is not None:
                         await self._refresh_session(str(exc))
                         continue
                     raise
@@ -419,21 +489,35 @@ class DL100LocalDevice:
         sysinfo: dict[str, Any] = {}
         # These two methods were verified against the target DL100 using the
         # restored local session. Keep setup/runtime polling on the proven set.
+        status_info: dict[str, Any] = {}
         for method in ("getLockStatus", "getDeviceRunningInfo"):
             result = await self.request(method)
             self._merge_result(sysinfo, result)
+            if method == "getLockStatus":
+                self._merge_result(status_info, result)
 
         sysinfo.setdefault("model", self.model)
         # Never enable writes from a response on an experimental entry.
         if lock_base_model(sysinfo["model"]) not in VERIFIED_LOCK_MODELS:
             self._read_only = True
+        if self.read_only:
+            sysinfo.pop("lock_status", None)
+            if "lock_status" in status_info:
+                sysinfo["lock_status"] = status_info["lock_status"]
         sysinfo.setdefault("mic_type", "SMART.TAPOLOCK")
         return {"sysinfo": sysinfo}
 
     async def set_lock(self, locked: bool) -> None:
         """Set the physical bolt and verify the resulting lock state locally."""
         if self.read_only:
-            raise DL100LocalError("Experimental lock: bolt control is disabled")
+            if not self.experimental_control_enabled:
+                raise DL100LocalError(
+                    "Experimental lock: calibrate and enable test control first"
+                )
+
+            await self._set_experimental_lock(locked)
+            return
+
         target_status = 0 if locked else 1
         action = "LOCK" if locked else "UNLOCK"
 
@@ -507,3 +591,167 @@ class DL100LocalDevice:
             f"DL100 {action} command was acknowledged but physical state "
             f"remained lock_status={last_status}"
         )
+
+
+    async def _experimental_state(self) -> int:
+        """Read authenticated identity and bolt state without renewing."""
+
+        if not self.experimental_control_enabled:
+            raise DL100LocalError("Experimental control authorization changed")
+
+        records: list[dict[str, Any]] = []
+        status_info: dict[str, Any] = {}
+
+        for method in ("getLockStatus", "getDeviceRunningInfo"):
+            result = await self._request(
+                method,
+                require_signature=True,
+                allow_renewal=False,
+            )
+
+            info: dict[str, Any] = {}
+            self._merge_result(info, result)
+
+            if method == "getLockStatus":
+                status_info = info
+
+            records.append(result)
+
+            for key in ("device_info", "basic_info", "lock_info"):
+                nested = result.get(key)
+
+                if isinstance(nested, dict):
+                    records.append(nested)
+
+            reported_model = info.get("model")
+
+            if (
+                reported_model
+                and lock_base_model(reported_model)
+                != lock_base_model(self.model)
+            ):
+                raise DL100LocalError(
+                    "Experimental lock model verification failed"
+                )
+
+        if not runtime_identity_matches(
+            records,
+            self.expected_device_id,
+            self.expected_mac,
+            require_evidence=True,
+        ):
+            raise DL100LocalError(
+                "Experimental lock identity could not be verified"
+            )
+
+        value = status_info.get("lock_status")
+
+        if type(value) is str and value in ("0", "1"):
+            return int(value)
+
+        if type(value) is int and 0 <= value <= 255:
+            return value
+
+        raise DL100LocalError(
+            "Experimental lock returned an invalid bolt status"
+        )
+
+    async def _set_experimental_lock(self, locked: bool) -> None:
+        """Send at most one experimental command and verify the result."""
+
+        async with self._experimental_command_lock:
+            target = 0 if locked else 1
+            sent = False
+            self.experimental_last_result = "preflight"
+
+            try:
+                if not self.experimental_control_enabled:
+                    raise DL100LocalError(
+                        "Experimental control is not authorized"
+                    )
+
+                current = await self._experimental_state()
+
+                if current not in (0, 1):
+                    raise DL100LocalError(
+                        "Current bolt position is not a calibrated terminal state"
+                    )
+
+                if current == target:
+                    self.experimental_last_result = "already_in_position"
+                    return
+
+                if not self.experimental_control_enabled:
+                    raise DL100LocalError(
+                        "Experimental control authorization changed"
+                    )
+
+                _LOGGER.warning(
+                    "TEST ONLY: %s experimental %s command requested",
+                    lock_base_model(self.model),
+                    "lock" if locked else "unlock",
+                )
+
+                sent = True
+
+                await self._request(
+                    "setLockStatus",
+                    {
+                        "lock_status": target,
+                        "sa_user_id": "local_1",
+                    },
+                    experimental_target=target,
+                    require_signature=True,
+                    allow_renewal=False,
+                )
+
+                await asyncio.sleep(3)
+
+                for attempt in range(3):
+                    observed = await self._experimental_state()
+
+                    if observed == target:
+                        self.experimental_last_result = "verified"
+                        _LOGGER.info(
+                            "TEST ONLY: %s experimental command verified",
+                            lock_base_model(self.model),
+                        )
+                        return
+
+                    if observed not in (0, 1):
+                        raise DL100LocalError(
+                            "Unexpected bolt state after experimental command"
+                        )
+
+                    if attempt < 2:
+                        await asyncio.sleep(2)
+
+                raise DL100LocalError(
+                    "Experimental command was not confirmed by physical status"
+                )
+
+            except asyncio.CancelledError:
+                self.experimental_last_result = (
+                    "outcome_unknown" if sent else "preflight_failed"
+                )
+                raise
+
+            except Exception as exc:
+                self.experimental_last_result = (
+                    "outcome_unknown" if sent else "preflight_failed"
+                )
+
+                _LOGGER.warning(
+                    "TEST ONLY: %s experimental control failed (%s). "
+                    "No automatic command replay. Report issue #8.",
+                    lock_base_model(self.model),
+                    self.experimental_last_result,
+                )
+
+                if isinstance(exc, DL100LocalError):
+                    raise
+
+                raise DL100LocalError(
+                    "Experimental lock operation failed. "
+                    "Check the physical bolt and report issue #8."
+                ) from exc

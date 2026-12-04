@@ -32,6 +32,9 @@ from .const import (
     TRANSPORT_SMART,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
+from .const import is_experimental_lock_model
+from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id
+from .lock_calibration import experimental_control_allowed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,6 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_CLOUD_PASSWORD,
             CONF_TERMINAL_UUID,
             CONF_DL100_DEVICE_ID,
+            CONF_LOCK_IDENTITY_MAC,
         ):
             if key not in private_data and entry.data.get(key) is not None:
                 private_data[key] = entry.data[key]
@@ -144,6 +148,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await store.async_save(private_data)
 
         async def _refresh_dl100_session() -> dict:
+            if is_experimental_lock_model(entry.data.get("model")):
+                if stable_id(device_id) != stable_id(entry.unique_id) or not stable_id(device_id):
+                    raise RuntimeError(
+                        "Experimental lock saved identity is unavailable"
+                    )
+
             if not username or not password:
                 raise RuntimeError(
                     "DL100 owner credentials are unavailable for automatic reauthentication"
@@ -158,6 +168,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     device_id=str(device_id) if device_id else None,
                 )
             )
+            if is_experimental_lock_model(entry.data.get("model")):
+                if stable_id(provisioned.get("device_id")) != stable_id(device_id):
+                    raise RuntimeError(
+                        "Experimental session renewal identity mismatch"
+                    )
+
             private_data[CONF_SESSION] = provisioned["session"]
             private_data[CONF_TERMINAL_UUID] = provisioned["terminal_uuid"]
             private_data[CONF_DL100_DEVICE_ID] = provisioned["device_id"]
@@ -185,6 +201,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 session_refresher=_refresh_dl100_session if username and password else None,
                 model=entry.data.get("model"),
             )
+
+            if is_experimental_lock_model(entry.data.get("model")):
+                expected_id = stable_id(private_data.get(CONF_DL100_DEVICE_ID))
+
+                if expected_id and expected_id == stable_id(entry.unique_id):
+                    device.configure_experimental_identity(
+                        expected_id=expected_id,
+                        expected_mac=private_data.get(CONF_LOCK_IDENTITY_MAC),
+                        control_gate=lambda: experimental_control_allowed(
+                            entry,
+                            expected_id,
+                            device.host,
+                            device.model,
+                        ),
+                    )
+
         except Exception as exc:
             raise ConfigEntryNotReady("DL100 local session is invalid; reauthorize the lock") from exc
     else:
@@ -248,6 +280,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_CLOUD_PASSWORD,
             CONF_TERMINAL_UUID,
             CONF_DL100_DEVICE_ID,
+            CONF_LOCK_IDENTITY_MAC,
         }
         if any(key in entry.data for key in sensitive_keys):
             new_data = {

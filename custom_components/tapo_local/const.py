@@ -27,7 +27,7 @@ TRANSPORT_DLKLAP = "dlklap"
 # HTTP port 80). The DL130 reports device_model "DL130(US)" and uses the same
 # handshake, getLockStatus/getDeviceRunningInfo methods and lock_status values.
 VERIFIED_LOCK_MODELS = ("DL100", "DL130")
-EXPERIMENTAL_LOCK_MODELS = ("DL110",)
+EXPERIMENTAL_LOCK_MODELS = ("DL105", "DL110")
 SUPPORTED_LOCK_MODELS = VERIFIED_LOCK_MODELS + EXPERIMENTAL_LOCK_MODELS
 
 

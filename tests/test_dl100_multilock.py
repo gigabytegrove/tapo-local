@@ -67,6 +67,16 @@ def load_methods():
     assert len(klass.body) == 2
     ns = {
         "Any": object, "ConfigFlowResult": dict,
+
+        "match_owner_lock": __import__(
+            "custom_components.tapo_local.lock_identity",
+            fromlist=["match_owner_lock"],
+        ).match_owner_lock,
+        "extract_mac": __import__(
+            "custom_components.tapo_local.lock_identity",
+            fromlist=["extract_mac"],
+        ).extract_mac,
+        "lock_base_model": runpy.run_path(str(PATH.parent / "const.py"))["lock_base_model"],
         "is_experimental_lock_model": runpy.run_path(str(PATH.parent / "const.py"))["is_experimental_lock_model"],
         "CONF_HOST": HOST, "CONF_USERNAME": USERNAME,
         "CONF_PASSWORD": PASSWORD, "CONF_DL100_DEVICE_ID": DEVICE_ID,
@@ -229,8 +239,11 @@ class DL100MultiLockFlowTests(unittest.IsolatedAsyncioTestCase):
             {"device_id": "dl110", "alias": "Entry", "model": "DL110(US)"},
         ]
         result = await self.credentials()
-        self.assertEqual(result["step_id"], "dl100_choose")
-        self.assertEqual(set(result["data_schema"]["dl100_cloud_device"]), {"dl110"})
+        self.assertEqual(result["step_id"], "dl100_credentials")
+        self.assertEqual(
+            result["errors"]["base"],
+            "experimental_identity_unverified",
+        )
         self.assertEqual(self.provisioned, [])
 
     async def test_verified_picker_excludes_dl110(self):

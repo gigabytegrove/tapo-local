@@ -9,6 +9,7 @@ import logging
 from functools import partial
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 import voluptuous as vol
 
@@ -58,6 +59,22 @@ from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .discovery import async_targeted_tdp_discovery
 from .network_scan import async_scan_selected_networks, validate_discovery_target
 from .lock_recovery import validate_recovery_network
+from .lock_identity import (
+    CONF_LOCK_IDENTITY_MAC,
+    extract_mac,
+    match_owner_lock,
+    stable_id,
+)
+from .lock_calibration import (
+    CALIBRATION_POSITIONS,
+    CONF_LOCK_CALIBRATION,
+    CONF_EXPERIMENTAL_CONTROL,
+    experimental_control_allowed,
+    CalibrationError,
+    async_capture_status,
+    build_calibration,
+    identity_binding,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -407,6 +424,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 "model": model or "DL100",
                                 "device_type": dtype,
                                 "device_id": device_id,
+                                "identity_mac": extract_mac(discovery),
                             }
                             return await self.async_step_dl100_credentials()
 
@@ -721,9 +739,42 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         if item["device_id"] not in registered
                         and is_experimental_lock_model(item.get("model"))
                         == is_experimental_lock_model(self._pending_dl100.get("model"))
+                        and (
+                            not is_experimental_lock_model(
+                                self._pending_dl100.get("model")
+                            )
+                            or lock_base_model(item.get("model"))
+                            == lock_base_model(
+                                self._pending_dl100.get("model")
+                            )
+                        )
                     }
+                    if is_experimental_lock_model(self._pending_dl100.get("model")):
+                        matched = match_owner_lock(
+                            cloud_devices,
+                            model=self._pending_dl100["model"],
+                            local_id=pending_id,
+                            local_mac=self._pending_dl100.get("identity_mac"),
+                        )
+
+                        if matched is None:
+                            choices = {}
+                            errors["base"] = "experimental_identity_unverified"
+                        else:
+                            matched_id = matched["device_id"]
+
+                            if matched_id not in choices:
+                                return self.async_abort(reason="already_configured")
+
+                            choices = {matched_id: choices[matched_id]}
+                            pending_id = matched_id
+                            self._pending_dl100["identity_mac"] = (
+                                extract_mac(matched)
+                                or self._pending_dl100.get("identity_mac")
+                            )
+
                     if not choices:
-                        errors["base"] = "dl100_no_unconfigured_locks"
+                        errors.setdefault("base", "dl100_no_unconfigured_locks")
                     else:
                         self._dl100_owner_credentials = {
                             CONF_USERNAME: str(user_input[CONF_USERNAME]).strip(),
@@ -841,9 +892,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             _remove_session_import, legacy_import
                         )
 
-                        return self.async_create_entry(
-                            title=title,
-                            data={
+                        entry_data = {
                                 CONF_HOST: self._pending_dl100["host"],
                                 "model": self._pending_dl100["model"],
                                 "device_type": self._pending_dl100["device_type"],
@@ -853,13 +902,121 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 CONF_CLOUD_PASSWORD: user_input[CONF_PASSWORD],
                                 CONF_TERMINAL_UUID: provisioned["terminal_uuid"],
                                 CONF_DL100_DEVICE_ID: provisioned["device_id"],
-                            },
+                        }
+
+                        if is_experimental_lock_model(entry_data["model"]):
+                            if stable_id(provisioned["device_id"]) != stable_id(selected_device_id):
+                                return self.async_abort(
+                                    reason="experimental_identity_unverified"
+                                )
+
+                            identity_mac = self._pending_dl100.get("identity_mac")
+
+                            if identity_mac:
+                                entry_data[CONF_LOCK_IDENTITY_MAC] = identity_mac
+
+                            device.configure_experimental_identity(
+                                expected_id=unique_id,
+                                expected_mac=identity_mac,
+                            )
+
+                            provisional_entry = SimpleNamespace(
+                                unique_id=unique_id,
+                                data=entry_data,
+                                options={},
+                                runtime_data=SimpleNamespace(device=device),
+                            )
+
+                            self._initial_lock_entry = provisional_entry
+                            self._initial_lock_title = title
+                            self._initial_lock_samples = []
+
+                            return await self.async_step_initial_lock_calibration()
+
+                        return self.async_create_entry(
+                            title=title,
+                            data=entry_data,
                         )
 
         return self.async_show_form(
             step_id="dl100_credentials",
             data_schema=DL100_CREDENTIALS_SCHEMA,
             errors=errors,
+        )
+
+
+    async def async_step_initial_lock_calibration(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Offer read-only calibration during experimental onboarding."""
+
+        entry = getattr(self, "_initial_lock_entry", None)
+        samples = getattr(self, "_initial_lock_samples", None)
+
+        if entry is None or samples is None:
+            return self.async_abort(reason="experimental_identity_unverified")
+
+        binding = identity_binding(entry)
+        errors: dict[str, str] = {}
+        action = user_input.get("action") if user_input else None
+
+        if action == "skip":
+            entry.data[CONF_SESSION] = (
+                entry.runtime_data.device.export_session()
+            )
+
+            return self.async_create_entry(
+                title=self._initial_lock_title,
+                data=entry.data,
+            )
+
+        if action == "capture":
+            try:
+                if binding is None:
+                    raise CalibrationError("Identity unavailable")
+
+                code = await async_capture_status(entry, binding)
+                candidate = [*samples, code]
+
+                if len(candidate) == 2 and candidate[0] == candidate[1]:
+                    raise CalibrationError("Bolt did not change state")
+
+                if len(candidate) == 3:
+                    record = build_calibration(binding, candidate)
+
+                    entry.data[CONF_SESSION] = (
+                        entry.runtime_data.device.export_session()
+                    )
+
+                    return self.async_create_entry(
+                        title=self._initial_lock_title,
+                        data=entry.data,
+                        options={
+                            CONF_LOCK_CALIBRATION: record,
+                            CONF_EXPERIMENTAL_CONTROL: False,
+                        },
+                    )
+
+                self._initial_lock_samples = candidate
+                samples = candidate
+
+            except CalibrationError:
+                errors["base"] = "calibration_read_failed"
+
+        return self.async_show_form(
+            step_id="initial_lock_calibration",
+            data_schema=vol.Schema({
+                vol.Required("action"): vol.In({
+                    "capture": "Confirm physical position and read status",
+                    "skip": "Skip calibration and remain read-only",
+                }),
+            }),
+            errors=errors,
+            description_placeholders={
+                "step": str(len(samples) + 1),
+                "position": CALIBRATION_POSITIONS[len(samples)],
+            },
         )
 
     async def async_step_dl100_choose(
@@ -1380,8 +1537,61 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         can_recover = is_lock and lock_base_model(
             self.config_entry.data.get("model")
         ) in VERIFIED_LOCK_MODELS
+        can_calibrate = is_lock and is_experimental_lock_model(
+            self.config_entry.data.get("model")
+        )
         errors: dict[str, str] = {}
         if user_input is not None:
+            user_input = dict(user_input)
+            calibrate = user_input.pop("calibrate_lock_status", False)
+            requested_control = user_input.get(
+                CONF_EXPERIMENTAL_CONTROL, False
+            )
+
+            if can_calibrate and requested_control is True and not calibrate:
+                proposed = SimpleNamespace(
+                    unique_id=self.config_entry.unique_id,
+                    data=self.config_entry.data,
+                    options={
+                        **self.config_entry.options,
+                        **user_input,
+                    },
+                )
+
+                binding = identity_binding(proposed)
+                runtime = getattr(self.config_entry, "runtime_data", None)
+                device = getattr(runtime, "device", None)
+
+                if (
+                    binding is None
+                    or device is None
+                    or getattr(device, "expected_device_id", None)
+                    != binding["device_id"]
+                    or not experimental_control_allowed(
+                        proposed,
+                        binding["device_id"],
+                        binding["host"],
+                        binding["model"],
+                    )
+                ):
+                    errors["base"] = "experimental_calibration_required"
+
+            if not can_calibrate:
+                user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
+
+            if calibrate:
+                # Recalibration never implicitly authorizes new commands.
+                user_input[CONF_EXPERIMENTAL_CONTROL] = False
+                binding = identity_binding(self.config_entry)
+                if not can_calibrate or binding is None:
+                    errors["base"] = "calibration_identity"
+                else:
+                    self._calibration_binding = binding
+                    self._calibration_samples = []
+                    self._calibration_options = {
+                        **self.config_entry.options, **user_input
+                    }
+                    return await self.async_step_calibrate_lock_status()
             if can_recover:
                 try:
                     user_input = {
@@ -1407,6 +1617,15 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
             ),
         }
+        if can_calibrate:
+            fields[vol.Optional(
+                "calibrate_lock_status", default=False
+            )] = bool
+
+            fields[vol.Required(
+                CONF_EXPERIMENTAL_CONTROL,
+                default=bool(values.get(CONF_EXPERIMENTAL_CONTROL, False)),
+            )] = bool
         if can_recover:
             fields.update({
                 vol.Required(
@@ -1418,4 +1637,62 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
             })
         return self.async_show_form(
             step_id="init", data_schema=vol.Schema(fields), errors=errors
+        )
+
+
+    async def async_step_calibrate_lock_status(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Record physical bolt observations without commanding the lock."""
+
+        binding = getattr(self, "_calibration_binding", None)
+        samples = getattr(self, "_calibration_samples", None)
+
+        if binding is None or samples is None:
+            return await self.async_step_init()
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            if user_input.get("confirm") is not True:
+                errors["base"] = "calibration_confirmation"
+            else:
+                try:
+                    code = await async_capture_status(
+                        self.config_entry, binding
+                    )
+
+                    candidate = [*samples, code]
+
+                    if len(candidate) == 2 and candidate[0] == candidate[1]:
+                        raise CalibrationError("Bolt did not change state")
+
+                    if len(candidate) == 3:
+                        record = build_calibration(binding, candidate)
+
+                        return self.async_create_entry(
+                            title="",
+                            data={
+                                **self._calibration_options,
+                                CONF_LOCK_CALIBRATION: record,
+                            },
+                        )
+
+                    self._calibration_samples = candidate
+                    samples = candidate
+
+                except CalibrationError:
+                    errors["base"] = "calibration_read_failed"
+
+        return self.async_show_form(
+            step_id="calibrate_lock_status",
+            data_schema=vol.Schema({
+                vol.Required("confirm", default=False): bool,
+            }),
+            errors=errors,
+            description_placeholders={
+                "step": str(len(samples) + 1),
+                "position": CALIBRATION_POSITIONS[len(samples)],
+            },
         )

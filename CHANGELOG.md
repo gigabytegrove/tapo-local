@@ -5,6 +5,12 @@ Release notes tell you what changed, what to do after updating, and what is stil
 ## 0.7.11-beta.2
 
 ### Added
+- Opt-in experimental DL105/DL110 lock and unlock commands, with identity checks, authenticated responses, bounded physical-state verification and no automatic command replay.
+- Initial-setup calibration and stricter owner-account ID/MAC matching.
+- Privacy-safe experimental lock diagnostics and hardware testing instructions.
+- Experimental DL105 discovery and read-only polling on the shared DLKLAP backend.
+- Owner-confirmed DL105/DL110 lock status calibration through Configure, with repeatable physical observations and identity-bound persistence.
+- A normal calibrated lock status sensor and fresh-only raw bolt status reporting for experimental locks.
 - Opt-in automatic lock address recovery for DL100 and DL130. After three connection failures during normal polling, or a connection failure at startup, the integration can look for the same saved device ID within a bounded private IPv4 network.
 - A new recovery network option accepts an explicit private /24 or smaller CIDR for routed IoT networks. Leaving it blank uses an eligible Home Assistant adapter containing the old address. No large network sweeps or legacy TCP probes occur during automatic recovery.
 - Recovery verifies a candidate with the existing local session, authenticated response signatures and an exact device ID before updating the existing entry. The candidate path never sends bolt commands or starts cloud authorization.
@@ -14,12 +20,15 @@ Release notes tell you what changed, what to do after updating, and what is stil
 
 ### Safety and limitations
 - Experimental and disabled by default. Real DL100/DL130 identity and response signature compatibility have not yet been verified for this path. Missing or ambiguous discovery IDs, missing authenticated IDs, invalid signatures, expired sessions, or unavailable candidates leave the address unchanged.
-- Existing transient connection grace behavior is unchanged. DL110 remains read-only and is excluded from automatic recovery. Other Tapo and Kasa devices retain manual reconfiguration.
+- Existing transient connection grace behavior is unchanged. DL105 and DL110 default to read-only and are excluded from automatic recovery. Experimental bolt control is opt-in and not production supported. Calibration alone never enables commands. Other Tapo and Kasa devices retain manual reconfiguration.
 - Automatic recovery does not currently run after protocol/authentication errors, and does not renew a session at an unverified new address.
 
 ### Upgrade notes
 - Preserve existing config entries and saved sessions. Back up Home Assistant before testing the nightly, then enable automatic recovery for a test lock in its integration options.
 - See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md). Use manual Reconfigure if verification fails.
+
+### Community contributions
+- Thanks to [@momoz](https://github.com/momoz) for the DL110/DL105 reference patches and hardware observations in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 ## 0.7.11-beta
 

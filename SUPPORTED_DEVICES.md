@@ -21,6 +21,8 @@ This document separates:
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
 | DL130 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock (uses the DL100 backend) |
+| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, opt-in control; hardware qualification pending |
+| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, opt-in control; independent hardware qualification pending |
 
 ## Legacy Kasa IOT / XOR
 
@@ -217,7 +219,7 @@ Verified on a DL130(US): setup through the owner account, lock status, battery, 
 
 DL130-only features such as palm-vein and fingerprint enrollment, the keypad and the doorbell button are not exposed.
 
-## Tapo DL110 — experimental development branch
+## Tapo DL105 and DL110 — experimental development branch
 
 DL110 support is under investigation. The 0.7.11-beta nightly accepts explicit DLKLAP/HTTP port 80 discovery, attempts existing session authorization and reads raw bolt status and battery data. It does not expose a controllable lock entity or permit write commands. No DL110 physical validation has been completed. HTTPS/AES variants are not supported by this experiment. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
@@ -242,3 +244,9 @@ For example, one hardware revision can use legacy XOR while a later revision use
 Tapo Local therefore selects support by **locally detected transport family and capability**, not model name alone.
 
 A model appearing in this document means Tapo Local has a compatible implementation path for the upstream-tested class/revision. It does not mean every firmware ever shipped under that retail model has been physically tested by the Tapo Local project.
+
+
+The subsequent 0.7.11-beta.2 development build adds DL105 recognition,
+three-position calibration and explicitly opted-in experimental control.
+Neither model is production qualified. The original contributor tested
+DL110 locally; DL105 requires independent hardware validation.

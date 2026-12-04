@@ -65,6 +65,15 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=poll_interval),
         )
 
+    @property
+    def lock_status_is_fresh(self) -> bool:
+        """Return whether the last lock poll actually succeeded."""
+        return (
+            self.is_lock
+            and self.last_update_success
+            and self._consecutive_connection_failures == 0
+        )
+
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = await self.device.get_state()
