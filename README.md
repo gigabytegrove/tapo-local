@@ -166,7 +166,7 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 
 ## Experimental DL110 qualification
 
-This development branch is for read-only DL110 testing, not a stable release. See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). DL100/DL130 support is unchanged by the intended experiment; DL110 bolt commands are blocked pending hardware evidence.
+The 0.7.11-beta nightly combines DL130 support and read-only DL110 testing; it is not a stable release. See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). DL100/DL130 support is unchanged by the intended experiment; DL110 bolt commands are blocked pending hardware evidence.
 
 ## Development and releases
 
