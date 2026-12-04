@@ -2,7 +2,7 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
-## Unreleased
+## 0.7.11
 
 ### Added
 - Tapo DL130 smart locks. The DL130 reports `SMART.TAPOLOCK` / `DL130(US)` and uses the DL100's DLKLAP protocol on HTTP port 80, so it runs on the existing DL100 backend: network scan, targeted discovery, owner-account lock list and session setup now accept both models.
@@ -12,8 +12,18 @@ Release notes tell you what changed, what to do after updating, and what is stil
 - The "Select the correct lock" step now shows readable lock names. Tapo's cloud device list returns nicknames base64-encoded, and they were shown as raw text.
 - Setup and repair dialogs now say DL100/DL130 instead of DL100 only.
 
+### Changed
+- Remove legacy GitHub Actions workflows and their update configuration. Validation and releases are maintained locally.
+
+### Known limitations
+- DL130-specific palm-vein and fingerprint enrollment, keypad management, and doorbell functions are not exposed.
+- Physical DL130(US) setup, polling, and lock/unlock were verified by the contributor. Independent physical DL100 regression testing and DL130 session-renewal qualification remain outstanding.
+
+### Community contributions
+- Thanks to [@bissli82](https://github.com/bissli82) for the DL130 implementation, physical hardware validation, regression tests, and documentation in [PR #13](https://github.com/gigabytegrove/tapo-local/pull/13). This is the project's first external contribution.
+
 ### Upgrade notes
-- No action needed for existing DL100 entries. Add a DL130 the same way as a DL100, using its IP address.
+- Preserve existing DL100 entries and saved sessions. Add a DL130 the same way as a DL100, using its IP address.
 
 ## 0.7.10
 
