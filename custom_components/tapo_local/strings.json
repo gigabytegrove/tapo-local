@@ -99,9 +99,18 @@
       "init": {
         "title": "Tapo Local options",
         "data": {
-          "poll_interval": "Polling interval (seconds)"
+          "poll_interval": "Polling interval (seconds)",
+          "auto_recovery": "Automatically recover lock IP address (experimental)",
+          "recovery_network": "Recovery network (optional private /24 or smaller CIDR)"
+        },
+        "data_description": {
+          "auto_recovery": "After repeated connection failures, try to find the same verified lock without re-pairing. Off by default.",
+          "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller."
         }
       }
+    },
+    "error": {
+      "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank."
     }
   },
   "issues": {
