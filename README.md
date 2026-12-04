@@ -168,6 +168,10 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 
 The 0.7.11-beta nightly combines DL130 support and read-only DL110 testing; it is not a stable release. See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). DL100/DL130 support is unchanged by the intended experiment; DL110 bolt commands are blocked pending hardware evidence.
 
+## Experimental automatic lock address recovery
+
+Starting with the 0.7.11-beta.2 development build, DL100 and DL130 entries can opt into bounded, identity-verified IP recovery in their integration options. This is disabled by default and requires physical qualification. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md). DL110 remains read-only and is not eligible for automatic recovery.
+
 ## Development and releases
 
 - **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
