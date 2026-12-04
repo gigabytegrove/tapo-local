@@ -12,6 +12,7 @@ import asyncio
 import base64
 from collections.abc import Awaitable, Callable
 import hashlib
+import hmac
 import http.client
 import json
 import logging
@@ -195,6 +196,7 @@ class DL100LocalDevice:
         self._session_saver = session_saver
         self._session_refresher = session_refresher
         self._request_lock = asyncio.Lock()
+        self._require_response_signature = False
 
     @property
     def read_only(self) -> bool:
@@ -293,6 +295,10 @@ class DL100LocalDevice:
                     )
 
                 try:
+                    if self._require_response_signature:
+                        expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
+                        if len(raw) < 48 or not hmac.compare_digest(raw[:32], expected):
+                            raise DL100SessionError("Address recovery could not authenticate the response signature")
                     decoded = self._session.decrypt(raw)
                 except DL100SessionError as exc:
                     if attempt == 0 and self._session_refresher is not None:
@@ -335,6 +341,68 @@ class DL100LocalDevice:
                 return result_dict
 
             raise DL100SessionError("DL100 session retry exhausted")
+
+    async def async_relocate(
+        self,
+        host: str,
+        *,
+        expected_id: str,
+        can_commit: Callable[[], bool],
+        commit_host: Callable[[], None],
+    ) -> dict[str, Any] | None:
+        """Verify a rediscovered lock using only its existing session.
+
+        No cloud authorization, write commands, or session replay during
+        relocation. Require signed replies and exact identity before adoption.
+        """
+        if self.read_only or not expected_id or host == self.host:
+            return None
+        async with self._request_lock:
+            if self.read_only or not can_commit():
+                return None
+            candidate = DL100LocalDevice(
+                host, session_state=self.export_session(),
+                timeout=self.timeout, model=self.model,
+            )
+            candidate._read_only = True
+            candidate._require_response_signature = True
+            try:
+                state = await candidate.get_state()
+            except DL100LocalError:
+                return None
+            finally:
+                # Do not reuse key/IV sequence values already attempted by the
+                # candidate, even when its response is missing or rejected.
+                self._session.seq = max(self._session.seq, candidate._session.seq)
+
+            info = state["sysinfo"]
+            observed = [info[key] for key in ("device_id", "deviceId") if info.get(key)]
+            if (
+                not observed
+                or any(not isinstance(value, str) or value != expected_id for value in observed)
+                or lock_base_model(info.get("model")) != lock_base_model(self.model)
+                or type(info.get("lock_status")) is not int
+                or not can_commit()
+            ):
+                return None
+
+            # Candidate is the same authenticated device. Its sequence is now
+            # authoritative. Persist before changing the configured address.
+            self._session = candidate._session
+            try:
+                await self._persist_session()
+            except Exception as exc:
+                raise DL100LocalError("Could not save verified lock recovery session") from exc
+            if not can_commit():
+                return None
+            old_host = self.host
+            self.host = host
+            try:
+                commit_host()
+            except Exception as exc:
+                self.host = old_host
+                raise DL100LocalError("Could not save verified lock recovery address") from exc
+            return state
 
     @staticmethod
     def _merge_result(target: dict[str, Any], result: dict[str, Any]) -> None:
