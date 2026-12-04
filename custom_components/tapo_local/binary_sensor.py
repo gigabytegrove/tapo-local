@@ -65,7 +65,7 @@ class TPLinkDL100LowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
         super().__init__(coordinator, key="battery_low", name="Battery low")
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         info = self.coordinator.sysinfo
         value = info.get("at_low_battery", info.get("low_battery"))
         if self.coordinator.device.read_only:
