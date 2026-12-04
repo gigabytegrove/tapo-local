@@ -1,6 +1,6 @@
 # DL110 experimental qualification
 
-This branch is based on Tapo Local 0.7.11. Its manifest version is 0.7.12 for development testing. It is not a stable release. There has been no DL110 physical validation yet.
+Tapo Local 0.7.11-beta is a nightly development build combining DL130 support and experimental DL110 qualification. It is not a stable release. There has been no DL110 physical validation yet.
 
 ## Scope
 
@@ -12,8 +12,8 @@ This branch is based on Tapo Local 0.7.11. Its manifest version is 0.7.12 for de
 ## Test installation
 
 1. Use a separate test Home Assistant instance if possible. Back up Home Assistant and its existing custom integration before changing code. Do not pair the same physical lock to two instances simultaneously; doing so can invalidate sessions.
-2. Download the archive for the experimental branch at https://github.com/gigabytegrove/tapo-local/archive/refs/heads/experimental/dl110-readonly.zip .
-3. Replace only the custom_components/tapo_local directory with the matching directory from the archive. Preserve existing config entries and private storage. Restart Home Assistant.
+2. Once published, select v0.7.11-beta in the HACS Tapo Local repository's Redownload version selector. If not visible, refresh repository information and check prerelease versions. Alternatively, download the source archive from the dev branch at https://github.com/gigabytegrove/tapo-local/archive/refs/heads/dev.zip .
+3. For manual installation only, replace custom_components/tapo_local with the matching directory from the archive. Preserve existing config entries and private storage. Restart Home Assistant after either installation method.
 4. Add the DL110 by its LAN IP through Tapo Local. Select only the matching DL110 on the owner account. If it cannot be discovered or authorization fails, stop and report the stage.
 5. Keep the door open and operate the bolt physically using the thumbturn. Record the raw diagnostic sensor value when fully locked and fully unlocked, after allowing polling to refresh. Repeat each observation twice. Do not force a jam or send network write commands.
 6. Record battery percentage, whether the raw sensor updates, and whether the integration recovers after a normal Home Assistant restart. Do not force session expiration or remove working lock entries.
@@ -28,4 +28,4 @@ Never post passwords, email addresses, tokens, cookies, control keys, complete s
 
 ## Reverting
 
-Remove only the experimental DL110 config entry before reverting to a stable integration that lacks the experimental write guard. Restore the previous integration files and restart Home Assistant. Preserve other devices and their saved sessions. If you encounter unexpected behavior, stop testing and use the physical lock normally.
+Remove only the experimental DL110 config entry before reverting to a stable integration that lacks the experimental write guard. Redownload the previous stable version in HACS or restore the previous integration files, then restart Home Assistant. Preserve other devices and their saved sessions. If you encounter unexpected behavior, stop testing and use the physical lock normally.
