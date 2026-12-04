@@ -67,9 +67,12 @@ class TPLinkDL100LowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         info = self.coordinator.sysinfo
-        return bool(
-            info.get("at_low_battery", info.get("low_battery", False))
-        )
+        value = info.get("at_low_battery", info.get("low_battery"))
+        if self.coordinator.device.read_only:
+            if type(value) is bool or (type(value) is int and value in (0, 1)):
+                return bool(value)
+            return None
+        return bool(value)
 
 
 class TPLinkMotionBinarySensor(TPLinkKasaFeatureEntity, BinarySensorEntity):
