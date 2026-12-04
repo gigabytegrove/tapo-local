@@ -61,6 +61,12 @@ class CandidateTests(unittest.TestCase):
         self.assertIsNone(self.select([advertised(host="172.20.0.100")]))
         self.assertIsNone(self.select([advertised(), advertised(host="172.20.0.100")]))
 
+    def test_ip_fallback_is_not_persistent_identity(self):
+        self.assertFalse(recovery.stable_identity("172.20.0.10"))
+        self.assertFalse(recovery.stable_identity("2001:db8::1"))
+        self.assertFalse(recovery.stable_identity(""))
+        self.assertTrue(recovery.stable_identity("stable-lock-id"))
+
     def test_recovery_network_is_bounded(self):
         self.assertEqual(recovery.validate_recovery_network("172.20.0.99/24"), "172.20.0.0/24")
         self.assertEqual(recovery.validate_recovery_network(""), "")
