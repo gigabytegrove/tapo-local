@@ -2,43 +2,32 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
-## 0.7.12
+## 0.7.11-beta
 
 ### Added
-- Experimental DL110 (US) qualification on a separate development branch. Only devices explicitly advertising DLKLAP over HTTP port 80 are eligible for discovery and setup.
-- Reuse the shared owner-account session provisioning and read-only local polling backend. Add a diagnostic raw lock-status sensor and attempt battery reporting.
-
-### Safety and limitations
-- DL110 lock/unlock commands are deliberately disabled in both the entity platform and backend. Raw values must not be treated as verified bolt positions.
-- HTTPS/AES firmware, command mapping, calibration, physical operation, and session recovery are not verified. This build does not establish official DL110 support.
-- Setup and session renewal may contact TP-Link as with the existing DL100/DL130 backend.
-
-### Upgrade notes
-- Development testing only. Back up Home Assistant before installing. Keep existing DL100 and DL130 entries intact. Remove only the experimental DL110 entry before reverting to a stable version that lacks the write guard.
-- See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). Report results to [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
-
-## 0.7.11
-
-### Added
-- Tapo DL130 smart locks. The DL130 reports `SMART.TAPOLOCK` / `DL130(US)` and uses the DL100's DLKLAP protocol on HTTP port 80, so it runs on the existing DL100 backend: network scan, targeted discovery, owner-account lock list and session setup now accept both models.
-- The lock model saved at setup is kept, so a DL130 is no longer reported as a DL100 when the lock omits its model.
+- Nightly development build combining the DL130 contribution and experimental DL110 qualification.
+- DL130 uses the existing DLKLAP backend for discovery, account selection, session setup, polling and lock/unlock. Preserve the configured model when running info omits it.
+- DL110 discovery requires explicit DLKLAP over HTTP port 80. Setup attempts existing owner-account authorization; read-only polling exposes raw lock status and attempts battery reporting.
 
 ### Fixed
-- The "Select the correct lock" step now shows readable lock names. Tapo's cloud device list returns nicknames base64-encoded, and they were shown as raw text.
-- Setup and repair dialogs now say DL100/DL130 instead of DL100 only.
+- Decode readable base64 lock names in the owner-account picker.
+- Preserve existing DL100 behavior and saved sessions; separate experimental and verified models in account selection.
 
 ### Changed
-- Remove legacy GitHub Actions workflows and their update configuration. Validation and releases are maintained locally.
+- Remove legacy GitHub Actions workflows and their update configuration. Validate and publish locally.
 
-### Known limitations
-- DL130-specific palm-vein and fingerprint enrollment, keypad management, and doorbell functions are not exposed.
-- Physical DL130(US) setup, polling, and lock/unlock were verified by the contributor. Independent physical DL100 regression testing and DL130 session-renewal qualification remain outstanding.
+### Safety and limitations
+- DL130 physical setup, polling and bolt control were verified by the contributor; session renewal and independent hardware regression remain outstanding.
+- DL110 is not yet physically verified. Bolt commands are disabled at the entity and backend layers; raw codes are not verified physical positions. HTTPS/AES variants are not supported by this experiment.
+- Initial authorization and session renewal may require TP-Link cloud access.
 
 ### Community contributions
-- Thanks to [@bissli82](https://github.com/bissli82) for the DL130 implementation, physical hardware validation, regression tests, and documentation in [PR #13](https://github.com/gigabytegrove/tapo-local/pull/13). This is the project's first external contribution.
+- Thanks to [@bissli82](https://github.com/bissli82) for the DL130 implementation and testing in [PR #13](https://github.com/gigabytegrove/tapo-local/pull/13).
 
 ### Upgrade notes
-- Preserve existing DL100 entries and saved sessions. Add a DL130 the same way as a DL100, using its IP address.
+- Nightly testing only; back up Home Assistant, retain existing entries and sessions, and restart after updating.
+- Select this prerelease in HACS once published. Add the DL130 or experimental DL110 by IP.
+- See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md) and [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8). Remove only the experimental DL110 entry before returning to a version without the write guard.
 
 ## 0.7.10
 
