@@ -20,6 +20,7 @@ from .const import (
 )
 from .dl100_backend import DL100ConnectionError
 from .errors import TPLinkLocalRuntimeError
+from .lock_recovery import LockAddressRecovery
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.has_pir = False
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
+        self._address_recovery = LockAddressRecovery(hass, entry) if self.is_lock else None
 
         default_interval = (
             DEFAULT_LOCK_POLL_INTERVAL if self.is_lock else DEFAULT_POLL_INTERVAL
@@ -67,34 +69,33 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             data = await self.device.get_state()
         except DL100ConnectionError as exc:
-            if self.is_lock and self._last_good_data is not None:
-                self._consecutive_connection_failures += 1
-                if self._consecutive_connection_failures <= DL100_CONNECTION_GRACE_POLLS:
-                    _LOGGER.warning(
-                        "DL100 %s missed local poll %s/%s; retaining last-known "
-                        "state: %s",
-                        self.entry.title,
-                        self._consecutive_connection_failures,
-                        DL100_CONNECTION_GRACE_POLLS,
-                        exc,
-                    )
-                    return deepcopy(self._last_good_data)
-
-                _LOGGER.error(
-                    "DL100 %s local connection unavailable after %s consecutive "
-                    "poll failures: %s",
+            if not self.is_lock:
+                raise UpdateFailed(str(exc)) from exc
+            self._consecutive_connection_failures += 1
+            if (
+                self._last_good_data is not None
+                and self._consecutive_connection_failures <= DL100_CONNECTION_GRACE_POLLS
+            ):
+                _LOGGER.warning(
+                    "DL100 %s missed local poll %s/%s; retaining last-known state: %s",
                     self.entry.title,
                     self._consecutive_connection_failures,
+                    DL100_CONNECTION_GRACE_POLLS,
                     exc,
                 )
-            else:
+                return deepcopy(self._last_good_data)
+
+            recovered = (
+                await self._address_recovery.try_recover(self.device)
+                if self._address_recovery is not None else None
+            )
+            if recovered is None:
                 _LOGGER.error(
-                    "DL100 %s local connection failed before a usable state was "
-                    "established: %s",
+                    "DL100 %s local connection unavailable; no verified new address",
                     self.entry.title,
-                    exc,
                 )
-            raise UpdateFailed(str(exc)) from exc
+                raise UpdateFailed(str(exc)) from exc
+            data = recovered
         except TPLinkLocalRuntimeError as exc:
             if self.is_lock:
                 _LOGGER.error(
