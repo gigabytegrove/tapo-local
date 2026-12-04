@@ -2,6 +2,21 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.7.12
+
+### Added
+- Experimental DL110 (US) qualification on a separate development branch. Only devices explicitly advertising DLKLAP over HTTP port 80 are eligible for discovery and setup.
+- Reuse the shared owner-account session provisioning and read-only local polling backend. Add a diagnostic raw lock-status sensor and attempt battery reporting.
+
+### Safety and limitations
+- DL110 lock/unlock commands are deliberately disabled in both the entity platform and backend. Raw values must not be treated as verified bolt positions.
+- HTTPS/AES firmware, command mapping, calibration, physical operation, and session recovery are not verified. This build does not establish official DL110 support.
+- Setup and session renewal may contact TP-Link as with the existing DL100/DL130 backend.
+
+### Upgrade notes
+- Development testing only. Back up Home Assistant before installing. Keep existing DL100 and DL130 entries intact. Remove only the experimental DL110 entry before reverting to a stable version that lacks the write guard.
+- See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). Report results to [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
 ## 0.7.11
 
 ### Added
