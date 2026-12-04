@@ -298,6 +298,7 @@ class DL100LocalDevice:
                     if self._require_response_signature:
                         expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
                         if len(raw) < 48 or not hmac.compare_digest(raw[:32], expected):
+                            _LOGGER.debug("Address recovery response signature was not verified")
                             raise DL100SessionError("Address recovery could not authenticate the response signature")
                     decoded = self._session.decrypt(raw)
                 except DL100SessionError as exc:
@@ -369,6 +370,7 @@ class DL100LocalDevice:
             try:
                 state = await candidate.get_state()
             except DL100LocalError:
+                _LOGGER.debug("Address recovery saved-session verification failed")
                 return None
             finally:
                 # Do not reuse key/IV sequence values already attempted by the
