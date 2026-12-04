@@ -20,6 +20,8 @@ from .const import (
     SUPPORTED_LEGACY_DEVICE_TYPES,
     SUPPORTED_SMART_FAMILIES,
     is_supported_lock_model,
+    is_experimental_lock_model,
+    is_experimental_dlklap_discovery,
 )
 from .discovery import _build_tdp_packet
 
@@ -105,6 +107,8 @@ def _candidate_from_packet(
                 return None
             model = str(identity.get("device_model") or "").split("(", 1)[0].strip()
             if family == "SMART.TAPOLOCK" and not is_supported_lock_model(model):
+                return None
+            if is_experimental_lock_model(model) and not is_experimental_dlklap_discovery(identity):
                 return None
             if not model:
                 return None
