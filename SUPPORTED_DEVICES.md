@@ -217,6 +217,10 @@ Verified on a DL130(US): setup through the owner account, lock status, battery, 
 
 DL130-only features such as palm-vein and fingerprint enrollment, the keypad and the doorbell button are not exposed.
 
+## Tapo DL110 — experimental development branch
+
+DL110 support is under investigation. The experimental branch accepts explicit DLKLAP/HTTP port 80 discovery, attempts existing session authorization and reads raw bolt status and battery data. It does not expose a controllable lock entity or permit write commands. No DL110 physical validation has been completed. HTTPS/AES variants are not supported by this experiment. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+
 ## Not yet advertised
 
 Tapo Local intentionally does not claim first-class support for these categories yet, even where python-kasa can communicate with some models:
