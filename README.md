@@ -18,8 +18,6 @@
 </p>
 <p align="center">
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gigabytegrove&repository=tapo-local&category=integration"><img alt="Add repository to HACS" src="https://my.home-assistant.io/badges/hacs_repository.svg"></a>
-  <a href="https://github.com/gigabytegrove/tapo-local/actions/workflows/validate.yml?query=branch%3Amain"><img alt="Main branch validation" src="https://github.com/gigabytegrove/tapo-local/actions/workflows/validate.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/gigabytegrove/tapo-local/actions/workflows/repository-health.yml?query=branch%3Amain"><img alt="Main branch repository health" src="https://github.com/gigabytegrove/tapo-local/actions/workflows/repository-health.yml/badge.svg?branch=main"></a>
 </p>
 
 **Useful links:** [Install](#install-with-hacs) · [Find a device's IP](docs/FIND_DEVICE_IP.md) · [Supported devices](SUPPORTED_DEVICES.md) · [Recent release notes](CHANGELOG.md) · [Report a problem](https://github.com/gigabytegrove/tapo-local/issues) · [Help and support](SUPPORT.md) · [Source code](https://github.com/gigabytegrove/tapo-local) · [Support development](https://paypal.me/gigabytegrove)
@@ -169,7 +167,7 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 ## Development and releases
 
 - **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
-- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after validation.
+- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after local validation. GitHub Actions are not used; releases are published manually by the maintainer.
 - Public version numbers come from `custom_components/tapo_local/manifest.json`. A documentation-only edit on `dev` does not change that version or create a new release.
 - Read the [changelog](CHANGELOG.md) for what changed, and use [GitHub Releases](https://github.com/gigabytegrove/tapo-local/releases) for public versions. Development commits are not advertised as installed releases.
 
