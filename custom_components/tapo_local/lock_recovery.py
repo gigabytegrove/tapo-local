@@ -38,12 +38,23 @@ def validate_recovery_network(value: str) -> str:
     return str(network)
 
 
+def stable_identity(value: object) -> bool:
+    """Do not treat an IP-address fallback as persistent identity."""
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        return False
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return True
+    return False
+
+
 def select_candidate(
     candidates: list[dict[str, str]], *, network: str, expected_id: str,
     model: str, old_host: str, occupied_hosts: set[str],
 ) -> str | None:
     """Treat discovery only as a hint; reject missing or ambiguous identity."""
-    if not expected_id or expected_id == old_host:
+    if not stable_identity(expected_id) or expected_id == old_host:
         return None
     subnet = ipaddress.IPv4Network(network)
     matches: set[str] = set()
@@ -111,7 +122,7 @@ class LockAddressRecovery:
             return None
         expected_id = self.entry.unique_id
         old_host = str(self.entry.data.get("host") or "")
-        if not expected_id or expected_id == old_host or device.host != old_host:
+        if not stable_identity(expected_id) or expected_id == old_host or device.host != old_host:
             return None
         try:
             # Reject non-private original hosts before even selecting a scope.
