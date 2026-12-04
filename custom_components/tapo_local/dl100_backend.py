@@ -254,9 +254,9 @@ class DL100LocalDevice:
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run an encrypted request, automatically reauthenticating once if needed."""
-        if self.read_only and method not in {"getLockStatus", "getDeviceRunningInfo"}:
-            raise DL100LocalError("Experimental lock: only read-only queries are permitted")
         async with self._request_lock:
+            if self.read_only and method not in {"getLockStatus", "getDeviceRunningInfo"}:
+                raise DL100LocalError("Experimental lock: only read-only queries are permitted")
             for attempt in range(2):
                 request: dict[str, Any] = {"method": method}
                 if params is not None:
@@ -362,6 +362,8 @@ class DL100LocalDevice:
 
     async def set_lock(self, locked: bool) -> None:
         """Set the physical bolt and verify the resulting lock state locally."""
+        if self.read_only:
+            raise DL100LocalError("Experimental lock: bolt control is disabled")
         target_status = 0 if locked else 1
         action = "LOCK" if locked else "UNLOCK"
 
