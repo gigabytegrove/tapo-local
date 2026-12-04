@@ -24,7 +24,7 @@
       },
       "dl100_credentials": {
         "title": "DL100/DL130 session authorization required",
-        "description": "Tapo DL100 and DL130 locks do not provide a fully local method to create their DLKLAP session. Enter the TP-Link/Tapo owner account credentials once. Tapo Local uses them to create the required session and stores them privately in Home Assistant so you are not asked again. After setup, normal status, lock, and unlock actions are sent directly from Home Assistant to the lock over your local network. If the DL100/DL130 later invalidates its session, Home Assistant may briefly use the saved credentials to renew that session automatically in the background.",
+        "description": "Tapo DL100 and DL130 locks do not provide a fully local method to create their DLKLAP session. Enter the TP-Link/Tapo owner account credentials once. Tapo Local uses them to create the required session and stores them privately in Home Assistant so you are not asked again. After setup, normal status, lock, and unlock actions are sent directly from Home Assistant to the lock over your local network. If the DL100/DL130 later invalidates its session, Home Assistant may briefly use the saved credentials to renew that session automatically in the background. DL110 testing is experimental and read-only; bolt commands are disabled.",
         "data": {
           "username": "TP-Link/Tapo owner account email",
           "password": "TP-Link/Tapo owner account password"
