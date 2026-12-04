@@ -164,6 +164,10 @@ For maintainers: the original Home Assistant integration domain is `tapo_local`,
 
 Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for the correct channels.
 
+## Experimental DL110 qualification
+
+This development branch is for read-only DL110 testing, not a stable release. See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). DL100/DL130 support is unchanged by the intended experiment; DL110 bolt commands are blocked pending hardware evidence.
+
 ## Development and releases
 
 - **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
