@@ -7,6 +7,7 @@ import asyncio
 from functools import partial
 from pathlib import Path
 import types
+import runpy
 import unittest
 
 PATH = Path(__file__).resolve().parents[1] / "custom_components/tapo_local/config_flow.py"
@@ -66,6 +67,7 @@ def load_methods():
     assert len(klass.body) == 2
     ns = {
         "Any": object, "ConfigFlowResult": dict,
+        "is_experimental_lock_model": runpy.run_path(str(PATH.parent / "const.py"))["is_experimental_lock_model"],
         "CONF_HOST": HOST, "CONF_USERNAME": USERNAME,
         "CONF_PASSWORD": PASSWORD, "CONF_DL100_DEVICE_ID": DEVICE_ID,
         "CONF_CLOUD_USERNAME": "cloud_username",
@@ -216,6 +218,28 @@ class DL100MultiLockFlowTests(unittest.IsolatedAsyncioTestCase):
             set(result["data_schema"]["dl100_cloud_device"]),
             {"garage-cloud", "side-cloud"},
         )
+        self.assertEqual(self.provisioned, [])
+
+    async def test_dl110_picker_excludes_verified_models(self):
+        self.entries.clear()
+        self.flow._pending_dl100["model"] = "DL110(US)"
+        self.cloud_devices = [
+            {"device_id": "dl100", "alias": "Garage", "model": "DL100"},
+            {"device_id": "dl130", "alias": "Side", "model": "DL130"},
+            {"device_id": "dl110", "alias": "Entry", "model": "DL110(US)"},
+        ]
+        result = await self.credentials()
+        self.assertEqual(result["step_id"], "dl100_choose")
+        self.assertEqual(set(result["data_schema"]["dl100_cloud_device"]), {"dl110"})
+        self.assertEqual(self.provisioned, [])
+
+    async def test_verified_picker_excludes_dl110(self):
+        self.entries.clear()
+        self.cloud_devices.append(
+            {"device_id": "dl110", "alias": "Experimental", "model": "DL110"}
+        )
+        result = await self.credentials()
+        self.assertEqual(set(result["data_schema"]["dl100_cloud_device"]), {"garage-cloud", "side-cloud"})
         self.assertEqual(self.provisioned, [])
 
     async def test_no_unconfigured_locks_returns_safe_error(self):
