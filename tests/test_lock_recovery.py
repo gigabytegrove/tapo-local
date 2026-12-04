@@ -245,5 +245,79 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
             tcp.assert_not_awaited()
 
 
+
+class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
+    """Run the actual polling method with a small HA-independent double."""
+
+    def setUp(self):
+        import ast
+        import copy
+        import logging
+
+        source = ROOT / "custom_components" / "tapo_local" / "coordinator.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+        method = next(
+            node for node in cls.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_async_update_data"
+        )
+
+        class UpdateFailed(Exception):
+            pass
+
+        self.UpdateFailed = UpdateFailed
+        namespace = {
+            "Any": object, "DL100ConnectionError": backend.DL100ConnectionError,
+            "TPLinkLocalRuntimeError": backend.TPLinkLocalRuntimeError,
+            "UpdateFailed": UpdateFailed, "deepcopy": copy.deepcopy,
+            "_LOGGER": logging.getLogger("test_recovery_coordinator"),
+            "DL100_CONNECTION_GRACE_POLLS": 2,
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(
+            body=[method], type_ignores=[]
+        )), str(source), "exec"), namespace)
+        self.poll = namespace["_async_update_data"]
+        self.old_data = {"sysinfo": {"model": "DL100", "lock_status": 0}}
+        self.new_data = {"sysinfo": {"model": "DL100", "lock_status": 1}}
+        self.coordinator = types.SimpleNamespace(
+            is_lock=True, _last_good_data=self.old_data,
+            _consecutive_connection_failures=0, model="DL100", has_pir=False,
+            sysinfo=self.old_data["sysinfo"],
+            entry=types.SimpleNamespace(title="Fixture lock"),
+            device=types.SimpleNamespace(get_state=AsyncMock(
+                side_effect=backend.DL100ConnectionError("fixture connection failure")
+            )),
+            _address_recovery=types.SimpleNamespace(
+                try_recover=AsyncMock(return_value=self.new_data)
+            ),
+        )
+
+    async def test_grace_polls_then_recovery_updates_fresh_state(self):
+        for _ in range(2):
+            self.assertEqual(await self.poll(self.coordinator), self.old_data)
+        self.coordinator._address_recovery.try_recover.assert_not_awaited()
+        self.assertEqual(await self.poll(self.coordinator), self.new_data)
+        self.coordinator._address_recovery.try_recover.assert_awaited_once()
+        self.assertEqual(self.coordinator._consecutive_connection_failures, 0)
+        self.assertEqual(self.coordinator.sysinfo["lock_status"], 1)
+
+    async def test_no_verified_candidate_marks_unavailable(self):
+        self.coordinator._consecutive_connection_failures = 2
+        self.coordinator._address_recovery.try_recover.return_value = None
+        with self.assertRaises(self.UpdateFailed):
+            await self.poll(self.coordinator)
+
+    async def test_initial_connection_failure_can_trigger_recovery(self):
+        self.coordinator._last_good_data = None
+        self.assertEqual(await self.poll(self.coordinator), self.new_data)
+        self.coordinator._address_recovery.try_recover.assert_awaited_once()
+
+    async def test_session_error_does_not_trigger_address_scan(self):
+        self.coordinator.device.get_state.side_effect = backend.DL100SessionError("fixture session error")
+        with self.assertRaises(self.UpdateFailed):
+            await self.poll(self.coordinator)
+        self.coordinator._address_recovery.try_recover.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
