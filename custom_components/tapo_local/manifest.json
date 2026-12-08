@@ -17,5 +17,5 @@
   "requirements": [
     "python-kasa>=0.11.0.1,<0.13.0"
   ],
-  "version": "0.7.11-beta.2"
+  "version": "0.7.11-beta.3"
 }

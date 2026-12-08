@@ -174,6 +174,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
         device.configure_experimental_identity(
             expected_id="test-device",
+            expected_mac="02:11:22:33:44:55",
             control_gate=lambda: enabled,
         )
 
@@ -188,6 +189,9 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         change=True,
         wrong_id=False,
         bad_signature=False,
+        wrong_mac=False,
+        missing_identity=False,
+        bad_identity_signature=False,
     ):
         calls = []
         current = starting
@@ -216,13 +220,29 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 }
 
             elif method == "getDeviceRunningInfo":
-                result = {
-                    "model": device.model,
-                    "device_id": (
-                        "wrong-device" if wrong_id
-                        else "test-device"
-                    ),
-                }
+                if device.model == "DL110":
+                    result = {
+                        "lock_status": current,
+                        "battery_percentage": 85,
+                        "at_low_battery": False,
+                        "door_status": 0,
+                    }
+                else:
+                    result = {
+                        "model": device.model,
+                        "device_id": (
+                            "wrong-device" if wrong_id
+                            else "test-device"
+                        ),
+                    }
+
+            elif method == "get_device_info" and device.model == "DL110":
+                result = {"model": "DL110"}
+                if not missing_identity:
+                    result.update({
+                        "device_id": "wrong-device" if wrong_id else "test-device",
+                        "mac": "02-11-22-33-44-66" if wrong_mac else "02-11-22-33-44-55",
+                    })
 
             else:
                 raise AssertionError(method)
@@ -255,7 +275,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 ciphertext,
             )
 
-            if bad_signature:
+            if bad_signature or (bad_identity_signature and method == "get_device_info"):
                 signature = b"X" * 32
 
             return 200, signature + ciphertext
@@ -283,6 +303,15 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(
                         calls.count("setLockStatus"), 1
                     )
+                    if model == "DL110":
+                        self.assertEqual(calls, [
+                            "getLockStatus", "getDeviceRunningInfo", "get_device_info",
+                            "setLockStatus",
+                            "getLockStatus", "getDeviceRunningInfo", "get_device_info",
+                        ])
+                    else:
+                        self.assertNotIn("get_device_info", calls)
+                    device._session_refresher.assert_not_awaited()
                     self.assertEqual(
                         device.experimental_last_result,
                         "verified",
@@ -320,6 +349,18 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             await device.set_lock(True)
 
         self.assertNotIn("setLockStatus", calls)
+
+    async def test_dl110_identity_read_failures_block_command(self):
+        for failure in ("wrong_mac", "missing_identity", "bad_identity_signature"):
+            with self.subTest(failure=failure):
+                device = self.make_device()
+                calls = self.transport(device, **{failure: True})
+                with self.assertRaises(backend.DL100LocalError):
+                    await device.set_lock(True)
+                self.assertIn("get_device_info", calls)
+                self.assertNotIn("setLockStatus", calls)
+                self.assertEqual(device.experimental_last_result, "preflight_failed")
+                device._session_refresher.assert_not_awaited()
 
     async def test_invalid_signature_blocks_command(self):
         device = self.make_device()

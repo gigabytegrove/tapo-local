@@ -2,7 +2,7 @@
 
 ## WARNING — TESTING ONLY
 
-The 0.7.11-beta.2 development build contains experimental support
+The 0.7.11-beta.3 development build contains experimental support
 for DL105 and DL110.
 
 Neither model is production supported by this implementation.
@@ -27,7 +27,7 @@ Automatic IP recovery remains restricted to DL100 and DL130.
 ## Installation
 
 1. Back up Home Assistant.
-2. Use the matching 0.7.11-beta.2 prerelease once published.
+2. Use the 0.7.11-beta.3 prerelease.
 3. Prefer a separate test installation and a non-critical door.
 4. Never authorize the same physical lock from two active
    Tapo Local installations simultaneously.
@@ -125,3 +125,8 @@ devices and their saved sessions.
 
 Thanks to @momoz for the DL105/DL110 reference implementation,
 calibration approach, and DL110 hardware observations in issue #8.
+
+Thanks to @psilves1 for identifying the missing authenticated DL110
+`get_device_info` identity response and physically testing the correction
+on firmware 1.0.26 Build 251107 Rel.181526. Session recovery and sustained
+reliability remain unqualified.

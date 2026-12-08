@@ -309,7 +309,7 @@ class DL100LocalDevice:
 
         async with self._request_lock:
             if self.read_only:
-                if method not in {"getLockStatus", "getDeviceRunningInfo"}:
+                if method not in {"getLockStatus", "getDeviceRunningInfo", "get_device_info"}:
                     if (
                         method != "setLockStatus"
                         or type(experimental_target) is not int
@@ -602,7 +602,13 @@ class DL100LocalDevice:
         records: list[dict[str, Any]] = []
         status_info: dict[str, Any] = {}
 
-        for method in ("getLockStatus", "getDeviceRunningInfo"):
+        # DL110 status responses omit device identity (hardware report #8).
+        # Keep the DL105 request sequence unchanged until physically qualified.
+        methods = ("getLockStatus", "getDeviceRunningInfo")
+        if lock_base_model(self.model) == "DL110":
+            methods += ("get_device_info",)
+
+        for method in methods:
             result = await self._request(
                 method,
                 require_signature=True,

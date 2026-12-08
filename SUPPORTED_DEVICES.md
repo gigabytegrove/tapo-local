@@ -250,3 +250,6 @@ The subsequent 0.7.11-beta.2 development build adds DL105 recognition,
 three-position calibration and explicitly opted-in experimental control.
 Neither model is production qualified. The original contributor tested
 DL110 locally; DL105 requires independent hardware validation.
+Beta.3 adds the authenticated DL110 device-info identity read based on
+@psilves1's successful physical lock/unlock report in issue #8.
+Session recovery and long-term reliability remain unqualified.

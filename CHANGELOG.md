@@ -2,6 +2,22 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.7.11-beta.3
+
+### Fixed
+- DL110 experimental lock/unlock preflight now reads authenticated `get_device_info` to obtain the device ID and MAC missing from the status responses. The same identity check runs during post-command verification; no security guard is bypassed.
+- Added offline regression coverage for the reported DL110 response structure, mismatched identity, missing identity and invalid identity response signatures.
+
+### Safety and limitations
+- DL105 and DL110 remain experimental, disabled by default for bolt control, and require calibration and explicit opt-in. The DL105 request sequence and verified DL100/DL130 runtime paths are unchanged.
+- A contributor confirmed physical DL110 lock/unlock with the correction on firmware 1.0.26 Build 251107 Rel.181526. Restart behavior, session recovery, other firmware and DL105 hardware still require testing. Test with the door open; do not use in security-critical automations.
+
+### Upgrade notes
+- Back up Home Assistant, redownload `v0.7.11-beta.3` in HACS and restart. Preserve existing entries, sessions and calibration; use Configure if calibration or experimental authorization is still needed.
+
+### Community contributions
+- Thanks to [@psilves1](https://github.com/psilves1) for the [hardware-tested identity preflight correction](https://github.com/gigabytegrove/tapo-local/issues/8#issuecomment-7506231137).
+
 ## 0.7.11-beta.2
 
 ### Added
