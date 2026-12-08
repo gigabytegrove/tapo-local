@@ -6,6 +6,10 @@ Release notes tell you what changed, what to do after updating, and what is stil
 
 I previously released Beta 3, noticed an error in the build, and pulled it back. This is the corrected Beta 3 release, published again under the same version number. If you installed the original Beta 3, redownload this release manually through HACS and restart Home Assistant.
 
+### WARNING — DEVELOPMENT / TESTING ONLY
+
+DL105 and DL110 lock support is experimental and intended for development and testing only. It is not production-ready. Test lock and unlock with the door open and physical access to the lock. Do not rely on these devices in security-critical automations. Report all issues in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
 ### Fixed
 - A calibrated DL105/DL110 exposes its normal lock entity without a second experimental-control opt-in. Existing saved calibration and sessions remain usable, including entries with the old option set to false.
 - Preserve @psilves1's authenticated DL110 device-info correction; use the same identity read for DL105 when its status responses lack evidence. Check identity before the requested command, then verify its physical result using signed status reads without repeating the entire preflight.
