@@ -1,6 +1,6 @@
 # Automatic lock address recovery (development)
 
-Beta.4 makes this existing optional recovery feature available to DL100, DL105, DL110 and DL130. Physical recovery qualification remains outstanding.
+Beta.3 makes this existing optional recovery feature available to DL100, DL105, DL110 and DL130. Physical recovery qualification remains outstanding.
 
 ## Enable for a test lock
 

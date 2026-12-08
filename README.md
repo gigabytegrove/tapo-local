@@ -166,7 +166,7 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 
 ## Experimental DL105 and DL110 qualification
 
-Beta.4 includes DL130 support and experimental DL105/DL110 support with normal lock and unlock after calibration. The DL110 identity query fix was physically tested by @psilves1. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) for details and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+Beta.3 includes DL130 support and experimental DL105/DL110 support with normal lock and unlock after calibration. The DL110 identity query fix was physically tested by @psilves1. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) for details and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 ## Experimental automatic lock address recovery
 
@@ -190,6 +190,6 @@ If Tapo Local is useful to you, [support Gigabyte Grove on PayPal](https://paypa
 
 ### DL105 and DL110 lock control
 
-After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Beta.4 has not yet been independently hardware-qualified; report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Beta.3 has not yet been independently hardware-qualified; report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 See [the qualification guide](docs/DL110_EXPERIMENTAL.md).

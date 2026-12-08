@@ -2,7 +2,9 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
-## 0.7.11-beta.4
+## 0.7.11-beta.3
+
+I previously released Beta 3, noticed an error in the build, and pulled it back. This is the corrected Beta 3 release, published again under the same version number. If you installed the original Beta 3, redownload this release manually through HACS and restart Home Assistant.
 
 ### Fixed
 - A calibrated DL105/DL110 exposes its normal lock entity without a second experimental-control opt-in. Existing saved calibration and sessions remain usable, including entries with the old option set to false.
@@ -12,27 +14,11 @@ Release notes tell you what changed, what to do after updating, and what is stil
 - Remove the obsolete experimental-control checkbox and contradictory help text. Keep DL100/DL130 control behavior unchanged.
 
 ### Upgrade notes
-- Redownload `v0.7.11-beta.4` in HACS and restart. Keep existing entries and private sessions. Previously calibrated locks require no second authorization or recalibration. Complete calibration through Configure if it was skipped.
+- Redownload `v0.7.11-beta.3` in HACS and restart. Keep existing entries and private sessions. Previously calibrated locks require no second authorization or recalibration. Complete calibration through Configure if it was skipped.
 - DL105 and DL110 remain experimental; DL110 physical operation was verified with the contributor patch, not this complete build. Hardware qualification of session renewal and automatic recovery remains outstanding. Report results in issue #8.
 
 ### Community contributions
 - Thanks to [@psilves1](https://github.com/psilves1) for the hardware-tested identity correction and [@momoz](https://github.com/momoz) for the original reference implementation.
-
-## 0.7.11-beta.3
-
-### Fixed
-- DL110 experimental lock/unlock preflight now reads authenticated `get_device_info` to obtain the device ID and MAC missing from the status responses. The same identity check runs during post-command verification; no security guard is bypassed.
-- Added offline regression coverage for the reported DL110 response structure, mismatched identity, missing identity and invalid identity response signatures.
-
-### Safety and limitations
-- DL105 and DL110 remain experimental, disabled by default for bolt control, and require calibration and explicit opt-in. The DL105 request sequence and verified DL100/DL130 runtime paths are unchanged.
-- A contributor confirmed physical DL110 lock/unlock with the correction on firmware 1.0.26 Build 251107 Rel.181526. Restart behavior, session recovery, other firmware and DL105 hardware still require testing. Test with the door open; do not use in security-critical automations.
-
-### Upgrade notes
-- Back up Home Assistant, redownload `v0.7.11-beta.3` in HACS and restart. Preserve existing entries, sessions and calibration; use Configure if calibration or experimental authorization is still needed.
-
-### Community contributions
-- Thanks to [@psilves1](https://github.com/psilves1) for the [hardware-tested identity preflight correction](https://github.com/gigabytegrove/tapo-local/issues/8#issuecomment-7506231137).
 
 ## 0.7.11-beta.2
 

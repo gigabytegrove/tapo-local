@@ -221,7 +221,7 @@ DL130-only features such as palm-vein and fingerprint enrollment, the keypad and
 
 ## Tapo DL105 and DL110 — experimental development branch
 
-Beta.4 exposes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. DL110 control was physically verified by contributors; DL105 and beta.4 itself still require hardware qualification. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+Beta.3 exposes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. DL110 control was physically verified by contributors; DL105 and beta.3 itself still require hardware qualification. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
 ## Not yet advertised
 
