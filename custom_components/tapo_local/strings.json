@@ -24,7 +24,7 @@
       },
       "dl100_credentials": {
         "title": "DL100/DL130 session authorization required",
-        "description": "Tapo DL100 and DL130 locks do not provide a fully local method to create their DLKLAP session. Enter the TP-Link/Tapo owner account credentials once. Tapo Local uses them to create the required session and stores them privately in Home Assistant so you are not asked again. After setup, normal status, lock, and unlock actions are sent directly from Home Assistant to the lock over your local network. If the DL100/DL130 later invalidates its session, Home Assistant may briefly use the saved credentials to renew that session automatically in the background. DL110 testing is experimental and read-only; bolt commands are disabled.",
+        "description": "DLKLAP locks need your Tapo owner account to authorize an encrypted local session. Tapo Local stores credentials privately for automatic renewal if needed. Normal status, lock and unlock commands run over your local network. DL105 and DL110 enable normal control after calibration.",
         "data": {
           "username": "TP-Link/Tapo owner account email",
           "password": "TP-Link/Tapo owner account password"
@@ -112,14 +112,12 @@
           "poll_interval": "Polling interval (seconds)",
           "auto_recovery": "Automatically recover lock IP address (experimental)",
           "recovery_network": "Recovery network (optional private /24 or smaller CIDR)",
-          "calibrate_lock_status": "Calibrate or recalibrate lock status",
-          "experimental_lock_control": "Enable experimental lock/unlock — TESTING ONLY"
+          "calibrate_lock_status": "Calibrate or recalibrate lock status"
         },
         "data_description": {
           "auto_recovery": "After repeated connection failures, try to find the same verified lock without re-pairing. Off by default.",
           "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller.",
-          "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. This does not enable lock or unlock commands.",
-          "experimental_lock_control": "WARNING: DL105/DL110 control is experimental, not production supported, and may fail or report an uncertain outcome. Test only with the door open and physical access to the lock. Do not use security automations. Report all errors to github.com/gigabytegrove/tapo-local/issues/8."
+          "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. Completing calibration enables normal lock and unlock control."
         }
       },
       "calibrate_lock_status": {
@@ -134,8 +132,7 @@
       "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank.",
       "calibration_identity": "The existing lock identity could not be verified. Calibration was not changed.",
       "calibration_confirmation": "Confirm the physical bolt position before continuing.",
-      "calibration_read_failed": "The lock did not report a consistent expected position. Check the physical bolt and retry.",
-      "experimental_calibration_required": "Complete calibration first. Experimental commands currently require confirmed locked=0 and unlocked=1 status codes and a matching saved device identity."
+      "calibration_read_failed": "The lock did not report a consistent expected position. Check the physical bolt and retry."
     }
   },
   "issues": {

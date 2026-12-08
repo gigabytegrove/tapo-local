@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from .const import (
-    CONF_AUTO_RECOVERY, CONF_RECOVERY_NETWORK, DOMAIN, VERIFIED_LOCK_MODELS,
+    CONF_AUTO_RECOVERY, CONF_RECOVERY_NETWORK, DOMAIN, SUPPORTED_LOCK_MODELS,
     lock_base_model,
 )
 from .dl100_backend import DL100LocalError
@@ -116,8 +116,7 @@ class LockAddressRecovery:
     async def try_recover(self, device: Any) -> dict[str, Any] | None:
         if (
             self.entry.options.get(CONF_AUTO_RECOVERY) is not True
-            or lock_base_model(self.entry.data.get("model")) not in VERIFIED_LOCK_MODELS
-            or device.read_only
+            or lock_base_model(self.entry.data.get("model")) not in SUPPORTED_LOCK_MODELS
         ):
             return None
         expected_id = self.entry.unique_id

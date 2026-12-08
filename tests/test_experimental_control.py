@@ -124,7 +124,7 @@ class IdentityTests(unittest.TestCase):
         self.assertIsNotNone(binding)
         self.assertEqual(binding["device_id"], "test-device")
 
-    def test_explicit_opt_in_required(self):
+    def test_calibration_enables_control_without_opt_in(self):
         entry = fixture_entry()
         binding = calibration.identity_binding(entry)
 
@@ -143,13 +143,11 @@ class IdentityTests(unittest.TestCase):
                 "DL110",
             )
 
-        self.assertFalse(allowed())
-
-        entry.options[
-            calibration.CONF_EXPERIMENTAL_CONTROL
-        ] = True
-
         self.assertTrue(allowed())
+
+        for old_value in (False, True):
+            entry.options[calibration.CONF_EXPERIMENTAL_CONTROL] = old_value
+            self.assertTrue(allowed())
 
         entry.options[
             calibration.CONF_LOCK_CALIBRATION
@@ -192,6 +190,8 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         wrong_mac=False,
         missing_identity=False,
         bad_identity_signature=False,
+        expire_first_read=False,
+        omit_dl105_identity=False,
     ):
         calls = []
         current = starting
@@ -204,6 +204,8 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             method = request["method"]
 
             calls.append(method)
+            if expire_first_read and len(calls) == 1:
+                return 403, b""
 
             if method == "setLockStatus":
                 if fail_write:
@@ -220,7 +222,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 }
 
             elif method == "getDeviceRunningInfo":
-                if device.model == "DL110":
+                if device.model == "DL110" or omit_dl105_identity:
                     result = {
                         "lock_status": current,
                         "battery_percentage": 85,
@@ -236,8 +238,8 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                         ),
                     }
 
-            elif method == "get_device_info" and device.model == "DL110":
-                result = {"model": "DL110"}
+            elif method == "get_device_info":
+                result = {"model": device.model}
                 if not missing_identity:
                     result.update({
                         "device_id": "wrong-device" if wrong_id else "test-device",
@@ -307,7 +309,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(calls, [
                             "getLockStatus", "getDeviceRunningInfo", "get_device_info",
                             "setLockStatus",
-                            "getLockStatus", "getDeviceRunningInfo", "get_device_info",
+                            "getLockStatus",
                         ])
                     else:
                         self.assertNotIn("get_device_info", calls)
@@ -317,7 +319,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                         "verified",
                     )
 
-    async def test_default_disabled(self):
+    async def test_uncompleted_calibration_disables_control(self):
         device = self.make_device(enabled=False)
         device._post_sync = Mock()
 
@@ -400,14 +402,32 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(calls.count("setLockStatus"), 1)
 
-    async def test_unknown_initial_status_blocks_write(self):
+    async def test_unknown_initial_status_does_not_block_calibrated_command(self):
         device = self.make_device()
         calls = self.transport(device, starting=3)
-
-        with self.assertRaises(backend.DL100LocalError):
+        with patch.object(backend.asyncio, "sleep", new=AsyncMock()):
             await device.set_lock(True)
+        self.assertEqual(calls.count("setLockStatus"), 1)
+        self.assertEqual(device.experimental_last_result, "verified")
 
-        self.assertNotIn("setLockStatus", calls)
+    async def test_expired_session_renews_before_single_command(self):
+        for model in ("DL105", "DL110"):
+            with self.subTest(model=model):
+                device = self.make_device(model)
+                calls = self.transport(device, expire_first_read=True)
+                with patch.object(backend.asyncio, "sleep", new=AsyncMock()):
+                    await device.set_lock(True)
+                self.assertEqual(calls.count("setLockStatus"), 1)
+                device._session_refresher.assert_awaited_once()
+                self.assertEqual(device.experimental_last_result, "verified")
+
+    async def test_dl105_falls_back_to_device_info_when_status_lacks_identity(self):
+        device = self.make_device("DL105")
+        calls = self.transport(device, omit_dl105_identity=True)
+        with patch.object(backend.asyncio, "sleep", new=AsyncMock()):
+            await device.set_lock(True)
+        self.assertIn("get_device_info", calls)
+        self.assertEqual(calls.count("setLockStatus"), 1)
 
     async def test_already_in_position_sends_no_command(self):
         device = self.make_device()

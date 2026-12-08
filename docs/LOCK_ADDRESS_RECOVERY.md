@@ -1,10 +1,10 @@
 # Automatic lock address recovery (development)
 
-Available in the 0.7.11-beta.2 development build. This feature is experimental and disabled by default. It has not yet been qualified on physical DL100/DL130 hardware.
+Beta.4 makes this existing optional recovery feature available to DL100, DL105, DL110 and DL130. Physical recovery qualification remains outstanding.
 
 ## Enable for a test lock
 
-1. Back up Home Assistant and retain the existing integration entry and private session store. Use an existing working DL100 or DL130; DL110 is not eligible.
+1. Back up Home Assistant and retain the existing integration entry and private session store. Use an existing working DL100, DL105, DL110 or DL130.
 2. Under Settings > Devices & services > Tapo Local, open the lock's integration options.
 3. Enable **Automatically recover lock IP address (experimental)**.
 4. Leave **Recovery network** blank only if the lock is on an enabled Home Assistant adapter's actual private IPv4 subnet of /24 or smaller. Otherwise enter an authorized private IPv4 CIDR of /24 or smaller containing the new address. For example, `172.20.0.0/24` is a possible range, not an inferred VLAN mask. If your DHCP scope spans a larger network, choose a known bounded part of the pool for this test.
@@ -20,7 +20,7 @@ Available in the 0.7.11-beta.2 development build. This feature is experimental a
 
 ## What must be proven
 
-Discovery must advertise the same saved persistent device ID and model. An encrypted read-only probe using the existing session must authenticate response signatures and return the same device ID. The exact response signature format and the availability of an authenticated device ID in real DL100/DL130 responses still need physical confirmation; offline fixtures do not establish hardware compatibility.
+Discovery must advertise the same saved persistent device ID and model. An encrypted read-only probe using the existing session must authenticate response signatures and return the same device ID. DL110 uses authenticated get_device_info for the missing identity; DL105 uses it when the status responses lack the ID. A verified move preserves the existing device calibration. Physical recovery confirmation remains outstanding; offline fixtures do not establish hardware compatibility.
 
 The integration will not select a device by its nickname, model alone, or former IP address. It will not adopt ambiguous candidates, an address occupied by another configured Tapo Local entry, an out-of-scope address, an expired session, or an unverified response. Candidate verification does not send bolt commands or use cloud credentials. It does use the existing local session over the LAN. An attempted probe can advance the in-memory session sequence.
 
@@ -32,4 +32,4 @@ If no verified address is found, the original configuration entry and address re
 
 For diagnostic testing, enable debug logging for Tapo Local, reproduce the failure, and review the discovery/recovery messages. Share only the outcome and sanitized firmware/model details: never share account credentials, cookies, keys, session exports, complete device IDs or unredacted network captures.
 
-To disable recovery, turn the option off. To revert the software, redownload the previous nightly from HACS and restart. Keep existing entries intact; remove only an experimental DL110 entry before reverting to a version without its write guard.
+To disable recovery, turn the option off. To revert the software, redownload the previous nightly from HACS and restart. Keep existing entries intact; check compatibility with the older release; keep existing working entries and private sessions.

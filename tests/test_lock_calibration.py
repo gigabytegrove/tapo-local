@@ -123,13 +123,12 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
 
-    def test_address_change_invalidates_mapping(self):
+    def test_address_change_preserves_identity_bound_mapping(self):
         self.save([0, 1, 0])
         self.entry.data["host"] = "192.0.2.111"
-
-        self.assertIsNone(
-            calibration.calibrated_label(self.entry, 0)
-        )
+        self.assertEqual(calibration.calibrated_label(self.entry, 0), "Locked")
+        self.assertTrue(calibration.experimental_control_allowed(self.entry, "test-device", "192.0.2.111", "DL110"))
+        self.assertFalse(calibration.experimental_control_allowed(self.entry, "test-device", "192.0.2.110", "DL110"))
 
     def test_identity_change_invalidates_mapping(self):
         self.save([0, 1, 0])

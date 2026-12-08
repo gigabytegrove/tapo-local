@@ -97,10 +97,13 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         dec = Cipher(algorithms.AES(session.lsk), modes.CBC(iv)).decryptor()
         request = json.loads(backend._unpad(dec.update(body[32:]) + dec.finalize()))
         method = request["params"]["requests"][0]["method"]
-        self.assertIn(method, {"getLockStatus", "getDeviceRunningInfo"})
-        result = {"lock_status": 0} if method == "getLockStatus" else {
-            "device_id": identity, "model": "DL100(US)", "battery": 80
-        }
+        self.assertIn(method, {"getLockStatus", "getDeviceRunningInfo", "get_device_info"})
+        if method == "getLockStatus":
+            result = {"lock_status": 0}
+        elif method == "getDeviceRunningInfo" and device.model in ("DL105", "DL110"):
+            result = {"battery": 80}
+        else:
+            result = {"device_id": identity, "model": device.model, "battery": 80}
         payload = json.dumps({"result": {"responses": [{"error_code": 0, "result": result}]}}).encode()
         enc = Cipher(algorithms.AES(session.lsk), modes.CBC(iv)).encryptor()
         ciphertext = enc.update(backend._pad(payload)) + enc.finalize()
@@ -158,6 +161,26 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
                 commit_host=lambda: self.fail("unexpected move"),
             ))
             post.assert_not_called()
+
+    async def test_calibrated_models_can_relocate_using_signed_device_info(self):
+        for model in ("DL105", "DL110"):
+            for identity in ("stable-lock-id", "wrong-lock"):
+                with self.subTest(model=model, identity=identity):
+                    device = self.make_device(model)
+                    device.configure_experimental_identity(expected_id="stable-lock-id", control_gate=lambda: True)
+                    commits = []
+                    with patch.object(backend.DL100LocalDevice, "_post_sync", autospec=True,
+                                      side_effect=lambda dev, body, seq: self.post(dev, body, seq, identity=identity)):
+                        state = await device.async_relocate("172.20.0.99", expected_id="stable-lock-id",
+                                                          can_commit=lambda: True, commit_host=lambda: commits.append(device.host))
+                    if identity == "stable-lock-id":
+                        self.assertIsNotNone(state)
+                        self.assertEqual(commits, ["172.20.0.99"])
+                        self.assertTrue(device.experimental_control_enabled)
+                    else:
+                        self.assertIsNone(state)
+                        self.assertEqual(commits, [])
+                    self.refresher.assert_not_awaited()
 
     async def test_storage_failure_does_not_update_address(self):
         device = self.make_device()

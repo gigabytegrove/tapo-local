@@ -2,6 +2,22 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.7.11-beta.4
+
+### Fixed
+- A calibrated DL105/DL110 exposes its normal lock entity without a second experimental-control opt-in. Existing saved calibration and sessions remain usable, including entries with the old option set to false.
+- Preserve @psilves1's authenticated DL110 device-info correction; use the same identity read for DL105 when its status responses lack evidence. Check identity before the requested command, then verify its physical result using signed status reads without repeating the entire preflight.
+- Renew an expired local session on the initial command read when the existing owner credentials are available. Never automatically replay an uncertain physical command.
+- Expose the existing optional automatic IP recovery to DL105/DL110. Require a verified saved-session device identity before changing the address; keep calibration tied to the device ID/model rather than its IP.
+- Remove the obsolete experimental-control checkbox and contradictory help text. Keep DL100/DL130 control behavior unchanged.
+
+### Upgrade notes
+- Redownload `v0.7.11-beta.4` in HACS and restart. Keep existing entries and private sessions. Previously calibrated locks require no second authorization or recalibration. Complete calibration through Configure if it was skipped.
+- DL105 and DL110 remain experimental; DL110 physical operation was verified with the contributor patch, not this complete build. Hardware qualification of session renewal and automatic recovery remains outstanding. Report results in issue #8.
+
+### Community contributions
+- Thanks to [@psilves1](https://github.com/psilves1) for the hardware-tested identity correction and [@momoz](https://github.com/momoz) for the original reference implementation.
+
 ## 0.7.11-beta.3
 
 ### Fixed

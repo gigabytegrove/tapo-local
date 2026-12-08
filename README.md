@@ -166,11 +166,11 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 
 ## Experimental DL105 and DL110 qualification
 
-The 0.7.11-beta nightly combines DL130 support and read-only DL110 testing; it is not a stable release. See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md). DL100/DL130 support is unchanged by the intended experiment; DL110 bolt commands are blocked pending hardware evidence.
+Beta.4 includes DL130 support and experimental DL105/DL110 support with normal lock and unlock after calibration. The DL110 identity query fix was physically tested by @psilves1. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) for details and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 ## Experimental automatic lock address recovery
 
-Starting with the 0.7.11-beta.2 development build, DL100 and DL130 entries can opt into bounded, identity-verified IP recovery in their integration options. This is disabled by default and requires physical qualification. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md). DL105 and DL110 are excluded from automatic address recovery. Their experimental bolt control is disabled by default.
+DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP recovery in Configure. This feature is experimental and disabled by default. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md).
 
 ## Development and releases
 
@@ -188,18 +188,8 @@ Tapo Local is licensed under [Apache License 2.0](LICENSE). It uses separately l
 If Tapo Local is useful to you, [support Gigabyte Grove on PayPal](https://paypal.me/gigabytegrove). Donations are optional and are not required to install or use it.
 
 
-### DL105 and DL110 experimental control — testing only
+### DL105 and DL110 lock control
 
-Starting with the `0.7.11-beta.2` development build, DL105 and
-DL110 testers can calibrate the physical bolt state and explicitly
-enable experimental lock/unlock commands through Configure.
-
-**This is not production-supported lock control. Do not rely on it
-to secure your property or use it in security-critical automations.**
-
-Keep the door open during testing, maintain physical access to the
-lock, and report every unexpected state, command failure, authentication
-failure or recovery problem in
-[issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Beta.4 has not yet been independently hardware-qualified; report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 See [the qualification guide](docs/DL110_EXPERIMENTAL.md).

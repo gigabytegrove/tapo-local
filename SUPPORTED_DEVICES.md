@@ -1,6 +1,6 @@
 # Supported devices
 
-**For new users:** Only the three models in the hardware-verified table below have been tested directly with Tapo Local hardware. Other models below are compatibility examples based on upstream python-kasa fixture data, not a guarantee that every hardware or firmware revision works. Home Assistant automatically installs the required python-kasa dependency (minimum 0.11.0.1).
+**For new users:** The table below distinguishes hardware verification from experimental support. Other models below are compatibility examples based on upstream python-kasa fixture data, not a guarantee that every hardware or firmware revision works. Home Assistant automatically installs the required python-kasa dependency (minimum 0.11.0.1).
 
 
 Tapo Local is **capability-driven**. It does not maintain a brittle model whitelist for normal python-kasa devices.
@@ -21,8 +21,8 @@ This document separates:
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
 | DL130 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock (uses the DL100 backend) |
-| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, opt-in control; hardware qualification pending |
-| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, opt-in control; independent hardware qualification pending |
+| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, control after calibration; hardware qualification pending |
+| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, control after calibration; contributor verified beta.2 with identity fix |
 
 ## Legacy Kasa IOT / XOR
 
@@ -221,7 +221,7 @@ DL130-only features such as palm-vein and fingerprint enrollment, the keypad and
 
 ## Tapo DL105 and DL110 — experimental development branch
 
-DL110 support is under investigation. The 0.7.11-beta nightly accepts explicit DLKLAP/HTTP port 80 discovery, attempts existing session authorization and reads raw bolt status and battery data. It does not expose a controllable lock entity or permit write commands. No DL110 physical validation has been completed. HTTPS/AES variants are not supported by this experiment. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+Beta.4 exposes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. DL110 control was physically verified by contributors; DL105 and beta.4 itself still require hardware qualification. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
 ## Not yet advertised
 
@@ -245,11 +245,3 @@ Tapo Local therefore selects support by **locally detected transport family and 
 
 A model appearing in this document means Tapo Local has a compatible implementation path for the upstream-tested class/revision. It does not mean every firmware ever shipped under that retail model has been physically tested by the Tapo Local project.
 
-
-The subsequent 0.7.11-beta.2 development build adds DL105 recognition,
-three-position calibration and explicitly opted-in experimental control.
-Neither model is production qualified. The original contributor tested
-DL110 locally; DL105 requires independent hardware validation.
-Beta.3 adds the authenticated DL110 device-info identity read based on
-@psilves1's successful physical lock/unlock report in issue #8.
-Session recovery and long-term reliability remain unqualified.

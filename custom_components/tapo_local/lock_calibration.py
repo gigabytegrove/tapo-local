@@ -119,7 +119,8 @@ def calibrated_label(
     if (
         type(record.get("version")) is not int
         or record["version"] != CALIBRATION_VERSION
-        or record.get("identity") != binding
+        or not isinstance(record.get("identity"), dict)
+        or any(record["identity"].get(key) != binding[key] for key in ("device_id", "model"))
     ):
         return None
 
@@ -218,10 +219,11 @@ def experimental_control_allowed(
     host: str,
     model: str,
 ) -> bool:
-    """Authorize only the explicitly opted-in, calibrated test device."""
+    """Enable ordinary lock control after successful identity-bound calibration.
 
-    if entry.options.get(CONF_EXPERIMENTAL_CONTROL) is not True:
-        return False
+    The old experimental_lock_control option is intentionally ignored so
+    existing calibrated entries upgrade without a second approval step.
+    """
 
     binding = identity_binding(entry)
 

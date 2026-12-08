@@ -18,7 +18,7 @@ async def async_setup_entry(
     entry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Expose verified locks and explicitly enabled experimental locks."""
+    """Expose verified locks and calibrated experimental locks."""
 
     coordinator: TPLinkLocalCoordinator = entry.runtime_data
 
@@ -46,10 +46,7 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
         device = self.coordinator.device
 
         if device.read_only:
-            return (
-                device.experimental_control_enabled
-                and self.coordinator.lock_status_is_fresh
-            )
+            return device.experimental_control_enabled
 
         return True
 
@@ -59,7 +56,7 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
         status = self.coordinator.sysinfo.get("lock_status")
 
         if device.read_only:
-            if not self.available:
+            if not self.available or not self.coordinator.lock_status_is_fresh:
                 return None
 
             label = calibrated_label(self.coordinator.entry, status)
@@ -105,11 +102,6 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
     async def _async_command(self, locked: bool) -> None:
         device = self.coordinator.device
         assert isinstance(device, DL100LocalDevice)
-
-        if device.read_only and not self.available:
-            raise HomeAssistantError(
-                "Experimental control is unavailable or status is stale"
-            )
 
         try:
             await device.set_lock(locked)

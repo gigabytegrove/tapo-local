@@ -426,10 +426,15 @@ class DL100LocalDevice:
         No cloud authorization, write commands, or session replay during
         relocation. Require signed replies and exact identity before adoption.
         """
-        if self.read_only or not expected_id or host == self.host:
+        if not expected_id or host == self.host:
+            return None
+        if self.read_only and (
+            not is_experimental_lock_model(self.model)
+            or self.expected_device_id != expected_id
+        ):
             return None
         async with self._request_lock:
-            if self.read_only or not can_commit():
+            if not can_commit():
                 return None
             candidate = DL100LocalDevice(
                 host, session_state=self.export_session(),
@@ -439,6 +444,25 @@ class DL100LocalDevice:
             candidate._require_response_signature = True
             try:
                 state = await candidate.get_state()
+                if is_experimental_lock_model(self.model):
+                    info = state["sysinfo"]
+                    records = [info]
+                    if lock_base_model(self.model) == "DL110" or not any(
+                        info.get(key) for key in ("device_id", "deviceId")
+                    ):
+                        details = await candidate.request("get_device_info")
+                        flattened: dict[str, Any] = {}
+                        self._merge_result(flattened, details)
+                        records.extend((details, flattened))
+                        if flattened.get("model") and lock_base_model(flattened["model"]) != lock_base_model(self.model):
+                            return None
+                        if not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
+                            return None
+                        for key in ("device_id", "deviceId"):
+                            if flattened.get(key):
+                                info[key] = flattened[key]
+                    elif not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
+                        return None
             except DL100LocalError:
                 _LOGGER.debug("Address recovery saved-session verification failed")
                 return None
@@ -512,7 +536,7 @@ class DL100LocalDevice:
         if self.read_only:
             if not self.experimental_control_enabled:
                 raise DL100LocalError(
-                    "Experimental lock: calibrate and enable test control first"
+                    "Complete lock status calibration first"
                 )
 
             await self._set_experimental_lock(locked)
@@ -593,8 +617,8 @@ class DL100LocalDevice:
         )
 
 
-    async def _experimental_state(self) -> int:
-        """Read authenticated identity and bolt state without renewing."""
+    async def _experimental_state(self) -> int | None:
+        """Authenticate the target once before a command; renew the initial read if needed."""
 
         if not self.experimental_control_enabled:
             raise DL100LocalError("Experimental control authorization changed")
@@ -603,16 +627,16 @@ class DL100LocalDevice:
         status_info: dict[str, Any] = {}
 
         # DL110 status responses omit device identity (hardware report #8).
-        # Keep the DL105 request sequence unchanged until physically qualified.
-        methods = ("getLockStatus", "getDeviceRunningInfo")
+        # DL105 also uses device info when the status replies omit identity.
+        methods = ["getLockStatus", "getDeviceRunningInfo"]
         if lock_base_model(self.model) == "DL110":
-            methods += ("get_device_info",)
+            methods.append("get_device_info")
 
         for method in methods:
             result = await self._request(
                 method,
                 require_signature=True,
-                allow_renewal=False,
+                allow_renewal=(method == "getLockStatus"),
             )
 
             info: dict[str, Any] = {}
@@ -640,6 +664,13 @@ class DL100LocalDevice:
                     "Experimental lock model verification failed"
                 )
 
+            if method == "getDeviceRunningInfo" and "get_device_info" not in methods:
+                # Do not turn a conflicting identity into a fallback success.
+                if not runtime_identity_matches(records, self.expected_device_id, self.expected_mac, require_evidence=False):
+                    raise DL100LocalError("Experimental lock identity mismatch")
+                if not runtime_identity_matches(records, self.expected_device_id, self.expected_mac, require_evidence=True):
+                    methods.append("get_device_info")
+
         if not runtime_identity_matches(
             records,
             self.expected_device_id,
@@ -650,17 +681,23 @@ class DL100LocalDevice:
                 "Experimental lock identity could not be verified"
             )
 
-        value = status_info.get("lock_status")
+        return self._bolt_status(status_info)
 
+    @staticmethod
+    def _bolt_status(info: dict[str, Any]) -> int | None:
+        value = info.get("lock_status")
         if type(value) is str and value in ("0", "1"):
             return int(value)
-
         if type(value) is int and 0 <= value <= 255:
             return value
+        return None
 
-        raise DL100LocalError(
-            "Experimental lock returned an invalid bolt status"
-        )
+    async def _read_command_status(self) -> int | None:
+        """Verify the physical result using a signed read, not a second preflight."""
+        result = await self._request("getLockStatus", require_signature=True, allow_renewal=False)
+        info: dict[str, Any] = {}
+        self._merge_result(info, result)
+        return self._bolt_status(info)
 
     async def _set_experimental_lock(self, locked: bool) -> None:
         """Send at most one experimental command and verify the result."""
@@ -678,11 +715,6 @@ class DL100LocalDevice:
 
                 current = await self._experimental_state()
 
-                if current not in (0, 1):
-                    raise DL100LocalError(
-                        "Current bolt position is not a calibrated terminal state"
-                    )
-
                 if current == target:
                     self.experimental_last_result = "already_in_position"
                     return
@@ -692,8 +724,8 @@ class DL100LocalDevice:
                         "Experimental control authorization changed"
                     )
 
-                _LOGGER.warning(
-                    "TEST ONLY: %s experimental %s command requested",
+                _LOGGER.info(
+                    "%s local %s command requested",
                     lock_base_model(self.model),
                     "lock" if locked else "unlock",
                 )
@@ -714,20 +746,15 @@ class DL100LocalDevice:
                 await asyncio.sleep(3)
 
                 for attempt in range(3):
-                    observed = await self._experimental_state()
+                    observed = await self._read_command_status()
 
                     if observed == target:
                         self.experimental_last_result = "verified"
                         _LOGGER.info(
-                            "TEST ONLY: %s experimental command verified",
+                            "%s local command verified",
                             lock_base_model(self.model),
                         )
                         return
-
-                    if observed not in (0, 1):
-                        raise DL100LocalError(
-                            "Unexpected bolt state after experimental command"
-                        )
 
                     if attempt < 2:
                         await asyncio.sleep(2)
@@ -748,7 +775,7 @@ class DL100LocalDevice:
                 )
 
                 _LOGGER.warning(
-                    "TEST ONLY: %s experimental control failed (%s). "
+                    "%s local control failed (%s). "
                     "No automatic command replay. Report issue #8.",
                     lock_base_model(self.model),
                     self.experimental_last_result,

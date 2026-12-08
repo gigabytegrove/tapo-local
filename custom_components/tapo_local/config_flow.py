@@ -52,7 +52,7 @@ from .const import (
     is_supported_lock_model,
     is_experimental_lock_model,
     is_experimental_dlklap_discovery,
-    VERIFIED_LOCK_MODELS,
+    SUPPORTED_LOCK_MODELS,
     lock_base_model,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
@@ -69,7 +69,6 @@ from .lock_calibration import (
     CALIBRATION_POSITIONS,
     CONF_LOCK_CALIBRATION,
     CONF_EXPERIMENTAL_CONTROL,
-    experimental_control_allowed,
     CalibrationError,
     async_capture_status,
     build_calibration,
@@ -994,7 +993,6 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         data=entry.data,
                         options={
                             CONF_LOCK_CALIBRATION: record,
-                            CONF_EXPERIMENTAL_CONTROL: False,
                         },
                     )
 
@@ -1536,7 +1534,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         is_lock = self.config_entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
         can_recover = is_lock and lock_base_model(
             self.config_entry.data.get("model")
-        ) in VERIFIED_LOCK_MODELS
+        ) in SUPPORTED_LOCK_MODELS
         can_calibrate = is_lock and is_experimental_lock_model(
             self.config_entry.data.get("model")
         )
@@ -1544,44 +1542,11 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         if user_input is not None:
             user_input = dict(user_input)
             calibrate = user_input.pop("calibrate_lock_status", False)
-            requested_control = user_input.get(
-                CONF_EXPERIMENTAL_CONTROL, False
-            )
-
-            if can_calibrate and requested_control is True and not calibrate:
-                proposed = SimpleNamespace(
-                    unique_id=self.config_entry.unique_id,
-                    data=self.config_entry.data,
-                    options={
-                        **self.config_entry.options,
-                        **user_input,
-                    },
-                )
-
-                binding = identity_binding(proposed)
-                runtime = getattr(self.config_entry, "runtime_data", None)
-                device = getattr(runtime, "device", None)
-
-                if (
-                    binding is None
-                    or device is None
-                    or getattr(device, "expected_device_id", None)
-                    != binding["device_id"]
-                    or not experimental_control_allowed(
-                        proposed,
-                        binding["device_id"],
-                        binding["host"],
-                        binding["model"],
-                    )
-                ):
-                    errors["base"] = "experimental_calibration_required"
-
-            if not can_calibrate:
-                user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
-
+            # Ignore and retire the legacy separate control switch.
+            user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
+            saved_options = dict(self.config_entry.options)
+            saved_options.pop(CONF_EXPERIMENTAL_CONTROL, None)
             if calibrate:
-                # Recalibration never implicitly authorizes new commands.
-                user_input[CONF_EXPERIMENTAL_CONTROL] = False
                 binding = identity_binding(self.config_entry)
                 if not can_calibrate or binding is None:
                     errors["base"] = "calibration_identity"
@@ -1589,7 +1554,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     self._calibration_binding = binding
                     self._calibration_samples = []
                     self._calibration_options = {
-                        **self.config_entry.options, **user_input
+                        **saved_options, **user_input
                     }
                     return await self.async_step_calibrate_lock_status()
             if can_recover:
@@ -1604,7 +1569,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     errors[CONF_RECOVERY_NETWORK] = "invalid_recovery_network"
             if not errors:
                 return self.async_create_entry(
-                    title="", data={**self.config_entry.options, **user_input}
+                    title="", data={**saved_options, **user_input}
                 )
 
         values = user_input if user_input is not None else self.config_entry.options
@@ -1622,10 +1587,6 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 "calibrate_lock_status", default=False
             )] = bool
 
-            fields[vol.Required(
-                CONF_EXPERIMENTAL_CONTROL,
-                default=bool(values.get(CONF_EXPERIMENTAL_CONTROL, False)),
-            )] = bool
         if can_recover:
             fields.update({
                 vol.Required(
