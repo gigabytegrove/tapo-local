@@ -23,6 +23,7 @@ Use Python 3.13 in a separate development environment, from the repository root.
 
 ~~~bash
 python3 -m pip install 'python-kasa[speedups]==0.11.0.1'
+# Repeat the tests in separate environments for 0.12.0 and 0.13.0.
 python3 -m compileall -q custom_components/tapo_local
 python3 -m unittest discover -s tests -v
 python3 tools/render_release_notes.py "$(python3 -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/tapo_local/manifest.json").read_text())["version"])')"

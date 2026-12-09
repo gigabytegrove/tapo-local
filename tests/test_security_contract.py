@@ -14,7 +14,7 @@ class SecurityContracts(unittest.TestCase):
 
     def test_dependency_range(self):
         manifest = json.loads((ROOT / "custom_components/tapo_local/manifest.json").read_text())
-        self.assertIn("python-kasa>=0.11.0.1,<0.13.0", manifest["requirements"])
+        self.assertIn("python-kasa>=0.11.0.1,<0.14.0", manifest["requirements"])
 
 if __name__ == "__main__":
     unittest.main()

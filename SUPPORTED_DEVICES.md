@@ -21,8 +21,8 @@ This document separates:
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
 | DL130 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock (uses the DL100 backend) |
-| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, control after calibration; hardware qualification pending |
-| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Experimental, control after calibration; contributor verified beta.2 with identity fix |
+| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Control after calibration; physical qualification pending |
+| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Community verified corrected beta.3; control after calibration |
 
 ## Legacy Kasa IOT / XOR
 
@@ -217,11 +217,11 @@ The DL130 identifies itself on the LAN as `SMART.TAPOLOCK` / `DL130(US)` and ans
 
 Verified on a DL130(US): setup through the owner account, lock status, battery, low-battery warning, and physical lock and unlock from Home Assistant with post-write state verification.
 
-DL130-only features such as palm-vein and fingerprint enrollment, the keypad and the doorbell button are not exposed.
+Fingerprint and palm-vein enrollment, keypad credential management and the doorbell button are not exposed. Access-method recognition is conditional on recognized local access records.
 
-## Tapo DL105 and DL110 — experimental development branch
+## Tapo DL105 and DL110
 
-Beta.3 exposes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. DL110 control was physically verified by contributors; DL105 and beta.3 itself still require hardware qualification. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 physical confirmation is pending. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
 ## Not yet advertised
 
@@ -247,6 +247,6 @@ A model appearing in this document means Tapo Local has a compatible implementat
 
 
 
-### Access records — beta.4 development
+### Access records
 
 DL100, DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).

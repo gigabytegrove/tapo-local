@@ -2,16 +2,59 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
-## 0.7.11-beta.4
+## 0.8.0
 
-### Added
-- Automatic optional signed access reads for DL100, DL105, DL110 and DL130; candidate history and count methods are based on an unmerged python-kasa HTTPS proposal and are not yet hardware-verified over DLKLAP.
-- When supported by the response, Home Assistant exposes last unlock method, user label, timestamp, last access result, up to 25 recent records and an access event entity. Unknown data stays unavailable; initial history is not replayed.
-- Privacy-safe diagnostics report candidate read outcomes and recognized field presence, not user names, PINs, biometric data or records.
+This release expands Tapo Local's smart-lock support, improves local connection reliability, and introduces a new framework for retrieving lock access records directly through Home Assistant.
+
+### New device support
+
+- Added support for the Tapo DL130.
+- Added DL105 and DL110 lock integration, with community-confirmed physical operation on the DL110.
+- Added guided lock-state calibration for models that require it.
+- Removed the separate experimental lock-control authorization requirement.
+
+### Access records and history
+
+Added automatic local access-record polling for the DL100, DL105, DL110 and DL130.
+
+Where supported by the device and firmware, Tapo Local can expose:
+
+- Last unlock method and associated user.
+- Last unlock timestamp.
+- Successful and failed access attempts.
+- Fingerprint, keypad, manual, app and palm-vein access methods.
+- Up to 25 recent access records.
+- Native Home Assistant access events for automations.
+
+The new access-record capabilities still require hardware confirmation across supported models and firmware versions. Unsupported access records remain unavailable rather than being fabricated. Fingerprint enrollment and credential management remain in the Tapo app.
+
+### Reliability improvements
+
+- Improved automatic local-session renewal.
+- Added optional automatic IP address recovery for all four supported lock models.
+- Improved authenticated device identity verification.
+- Improved physical lock-state verification following commands.
+- Preserved existing lock calibration when a device changes its IP address.
+- Expanded privacy-safe diagnostics and access-record handling.
+- Improved device-name decoding during account selection.
+- Extended the bounded python-kasa dependency range to include 0.13.x, which Home Assistant 2026.12 uses.
 
 ### Upgrade notes
-- Existing beta.3 entries, sessions and calibration are preserved. No new control opt-in, cloud history dependency or re-pairing is introduced.
-- Access methods, schemas, firmware coverage and event timing require physical qualification. Fingerprint enrollment is not implemented: no verified enrollment protocol is available. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
+
+Existing stable and beta users can update through HACS normally and restart Home Assistant.
+
+- Keep existing configuration entries, device identities, saved sessions and calibration.
+- Previously calibrated locks do not require re-pairing or recalibration.
+- DL105 physical operation, session renewal and automatic address recovery still need additional hardware confirmation.
+- See [access-record qualification](https://github.com/gigabytegrove/tapo-local/blob/main/docs/LOCK_ACCESS_RECORDS.md) for supported data and limitations.
+
+### Community contributions
+
+Special thanks to [@bissli82](https://github.com/bissli82), [@momoz](https://github.com/momoz), [@psilves1](https://github.com/psilves1) and [@mballoni](https://github.com/mballoni) for their contributions, hardware testing and feedback.
+
+Please continue reporting device compatibility and issues through [GitHub Issues](https://github.com/gigabytegrove/tapo-local/issues).
+
+Thank you for supporting Tapo Local and local-first Home Assistant integrations!
 
 ## 0.7.11-beta.3
 

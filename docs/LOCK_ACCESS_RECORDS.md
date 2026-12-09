@@ -1,4 +1,4 @@
-# Beta.4 lock access-record qualification
+# Lock access-record qualification — 0.8.0
 
 Install only a published release or the reviewed candidate from the dev branch. Keep the existing working integration entry, calibration and session. No new switch or re-pairing is required.
 

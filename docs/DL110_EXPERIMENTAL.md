@@ -1,13 +1,13 @@
-# DL105 and DL110 beta.3 qualification
+# DL105 and DL110 qualification
 
-DL105 and DL110 support remains experimental. DL110 physical lock and unlock
-were confirmed by @psilves1 on firmware 1.0.26 Build 251107 Rel.181526 with
-the device-info correction. DL105 and the exact beta.3 build still need
-hardware testing.
+DL110 physical lock and unlock were confirmed by @psilves1 on firmware
+1.0.26 Build 251107 Rel.181526 with the device-info correction. Corrected
+beta.3 operation was subsequently confirmed by @psilves1 and @mballoni.
+DL105 physical operation and additional firmware variants need hardware testing.
 
 ## Installation
 
-Redownload `v0.7.11-beta.3` through HACS and restart Home Assistant.
+Update to `0.8.0` through HACS and restart Home Assistant.
 Keep your existing integration entry, calibration, and private session.
 There is no separate experimental-control checkbox.
 

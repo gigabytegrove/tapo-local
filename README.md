@@ -140,8 +140,10 @@ Keep your working configuration entries. If you installed manually, replace only
 | Supported hubs and child sensors | Motion, contact, leak, temperature, humidity and battery information |
 | Tapo DL100 | Lock control, lock status and battery information |
 | Tapo DL130 | Lock control, lock status and battery information (shares the DL100's local protocol) |
+| Tapo DL110 | Calibrated local lock control, state and battery; community verified on DLKLAP firmware |
+| Tapo DL105 | Calibrated local lock integration; hardware confirmation pending |
 
-The currently documented hands-on test models are **KS200, KS200M, DL100, and DL130**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
+The currently documented hands-on test models are **KS200, KS200M, DL100, DL130 and DL110**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
 
 **Not currently offered as first-class platforms:** cameras, video doorbells, robot vacuums, thermostat/climate control, and live button-press events from S200B/S200D.
 
@@ -164,9 +166,13 @@ For maintainers: the original Home Assistant integration domain is `tapo_local`,
 
 Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for the correct channels.
 
-## Experimental DL105 and DL110 qualification
+## DL105 and DL110 lock support
 
-Beta.3 includes DL130 support and experimental DL105/DL110 support with normal lock and unlock after calibration. The DL110 identity query fix was physically tested by @psilves1. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) for details and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+Normal lock control is available after calibration. Corrected beta.3 DL110 control and battery reporting were confirmed by community testers. DL105 physical confirmation is pending. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
+## Lock access records
+
+DL100, DL105, DL110 and DL130 automatically attempt signed local access-record reads. Recognized responses expose available access methods, user labels, timestamps, recent history and access events. The candidate protocol still needs hardware confirmation. Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
 
 ## Experimental automatic lock address recovery
 
@@ -190,6 +196,6 @@ If Tapo Local is useful to you, [support Gigabyte Grove on PayPal](https://paypa
 
 ### DL105 and DL110 lock control
 
-After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Beta.3 has not yet been independently hardware-qualified; report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Corrected beta.3 DL110 core operation has community hardware confirmation; report remaining compatibility and recovery results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 See [the qualification guide](docs/DL110_EXPERIMENTAL.md).
