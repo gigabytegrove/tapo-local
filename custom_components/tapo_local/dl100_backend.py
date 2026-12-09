@@ -308,8 +308,16 @@ class DL100LocalDevice:
         """Execute a guarded request; experimental writes never replay."""
 
         async with self._request_lock:
+            access_read = method in ("getLockLogs", "getLockLogCount")
+            if access_read and (
+                params != {"lock": {}}
+                or not require_signature
+                or allow_renewal
+                or experimental_target is not None
+            ):
+                raise DL100LocalError("Invalid access history read")
             if self.read_only:
-                if method not in {"getLockStatus", "getDeviceRunningInfo", "get_device_info"}:
+                if not access_read and method not in {"getLockStatus", "getDeviceRunningInfo", "get_device_info"}:
                     if (
                         method != "setLockStatus"
                         or type(experimental_target) is not int
@@ -507,6 +515,18 @@ class DL100LocalDevice:
             nested = result.get(key)
             if isinstance(nested, dict):
                 target.update(nested)
+
+    async def async_read_access(self, method: str) -> dict[str, Any]:
+        """Read an explicitly allowlisted access candidate using the saved session."""
+        if method == "getLockStatus":
+            params = None
+        elif method in ("getLockLogs", "getLockLogCount"):
+            params = {"lock": {}}
+        else:
+            raise DL100LocalError("Unknown access read")
+        return await self._request(
+            method, params, require_signature=True, allow_renewal=False
+        )
 
     async def get_state(self) -> dict[str, Any]:
         """Read identity, lock state, and running/battery metadata locally."""

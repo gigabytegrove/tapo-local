@@ -79,6 +79,15 @@ async def async_get_config_entry_diagnostics(
             "last_experimental_result": (
                 device.experimental_last_result
             ),
+            "access_research": {
+                "reads": dict(coordinator.lock_access_reader.diagnostics)
+                if getattr(coordinator, "lock_access_reader", None) is not None else {},
+                "history_shape_recognized": bool(getattr(coordinator, "lock_access", {}).get("history_supported")),
+                "last_unlock_fields_present": {
+                    key: value is not None
+                    for key, value in (getattr(coordinator, "lock_access", {}).get("last_unlock") or {}).items()
+                },
+            },
             "metadata": {
                 key: _safe_scalar(info[key])
                 for key in SAFE_LOCK_FIELDS

@@ -21,6 +21,8 @@ from .const import (
 from .dl100_backend import DL100ConnectionError
 from .errors import TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
+from .const import lock_base_model
+from .lock_access import LockAccessReader, MODELS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +51,11 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
         self._address_recovery = LockAddressRecovery(hass, entry) if self.is_lock else None
+
+        self.lock_access_reader = (
+            LockAccessReader() if self.is_lock and lock_base_model(self.model) in MODELS else None
+        )
+        self.lock_access: dict[str, Any] = {}
 
         default_interval = (
             DEFAULT_LOCK_POLL_INTERVAL if self.is_lock else DEFAULT_POLL_INTERVAL
@@ -133,5 +140,8 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.is_lock
             else bool(getattr(self.device, "has_pir", False))
         )
+        if self.lock_access_reader is not None:
+            self.lock_access = await self.lock_access_reader.async_update(self.device)
+            data = {**data, "lock_access": self.lock_access}
         self._last_good_data = deepcopy(data)
         return data

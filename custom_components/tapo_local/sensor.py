@@ -20,6 +20,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import is_experimental_lock_model, lock_base_model, safe_raw_lock_status
 from .lock_calibration import calibrated_label
+from .lock_access import as_datetime, MODELS
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
 from .kasa_feature_entity import MANUAL_FEATURE_IDS, TPLinkKasaFeatureEntity
@@ -42,6 +43,15 @@ async def async_setup_entry(
                 entities.append(TPLinkCalibratedStatusSensor(coordinator))
         if coordinator.sysinfo.get("rssi") is not None:
             entities.append(TPLinkDL100RssiSensor(coordinator))
+        if lock_base_model(entry.data.get("model")) in MODELS:
+            for key, name in (
+                ("last_unlock_method", "Last unlock method"),
+                ("last_unlock_user", "Last unlocked by"),
+                ("last_unlock_time", "Last unlock time"),
+                ("last_access_result", "Last access result"),
+                ("access_history", "Recent access records"),
+            ):
+                entities.append(TPLinkLockAccessSensor(coordinator, key, name))
         async_add_entities(entities)
         return
 
@@ -278,3 +288,43 @@ class TPLinkCalibratedStatusSensor(TPLinkLocalEntity, SensorEntity):
             entry,
             self.coordinator.sysinfo.get("lock_status"),
         )
+
+
+
+class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
+    """Device-reported access metadata; unknown is never a fabricated value."""
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator, key: str, name: str) -> None:
+        super().__init__(coordinator, key=key, name=name)
+        self.key = key
+        if key == "last_unlock_time":
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def available(self) -> bool:
+        return (super().available and self.coordinator.lock_status_is_fresh
+                and self.native_value is not None)
+
+    @property
+    def native_value(self):
+        data = self.coordinator.lock_access
+        unlock = data.get("last_unlock") or {}
+        if self.key == "access_history":
+            return len(data["records"]) if data.get("history_supported") else None
+        if self.key == "last_access_result":
+            return data.get("last_result")
+        if self.key == "last_unlock_time":
+            return as_datetime(unlock.get("timestamp"))
+        return unlock.get("method" if self.key == "last_unlock_method" else "user")
+
+    @property
+    def extra_state_attributes(self):
+        if self.key != "access_history":
+            return None
+        data = self.coordinator.lock_access
+        if not data.get("history_supported"):
+            return None
+        return {"total_count": data.get("total"), "records": [
+            {**record, "timestamp": as_datetime(record["timestamp"]).isoformat()}
+            for record in data["records"]
+        ]}

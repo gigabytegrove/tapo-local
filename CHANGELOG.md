@@ -2,6 +2,17 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.7.11-beta.4
+
+### Added
+- Automatic optional signed access reads for DL105, DL110 and DL130; candidate history and count methods are based on an unmerged python-kasa HTTPS proposal and are not yet hardware-verified over DLKLAP.
+- When supported by the response, Home Assistant exposes last unlock method, user label, timestamp, last access result, up to 25 recent records and an access event entity. Unknown data stays unavailable; initial history is not replayed.
+- Privacy-safe diagnostics report candidate read outcomes and recognized field presence, not user names, PINs, biometric data or records.
+
+### Upgrade notes
+- Existing beta.3 entries, sessions and calibration are preserved. No new control opt-in, cloud history dependency or re-pairing is introduced.
+- Access methods, schemas, firmware coverage and event timing require physical qualification. Fingerprint enrollment is not implemented: no verified enrollment protocol is available. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
+
 ## 0.7.11-beta.3
 
 I previously released Beta 3, noticed an error in the build, and pulled it back. This is the corrected Beta 3 release, published again under the same version number. If you installed the original Beta 3, redownload this release manually through HACS and restart Home Assistant.

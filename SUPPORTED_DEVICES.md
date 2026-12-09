@@ -245,3 +245,8 @@ Tapo Local therefore selects support by **locally detected transport family and 
 
 A model appearing in this document means Tapo Local has a compatible implementation path for the upstream-tested class/revision. It does not mean every firmware ever shipped under that retail model has been physically tested by the Tapo Local project.
 
+
+
+### Access records — beta.4 development
+
+DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).
