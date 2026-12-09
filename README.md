@@ -22,7 +22,7 @@
 
 **Useful links:** [Install](#install-with-hacs) · [Find a device's IP](docs/FIND_DEVICE_IP.md) · [Supported devices](SUPPORTED_DEVICES.md) · [Recent release notes](CHANGELOG.md) · [Report a problem](https://github.com/gigabytegrove/tapo-local/issues) · [Help and support](SUPPORT.md) · [Source code](https://github.com/gigabytegrove/tapo-local) · [Support development](https://paypal.me/gigabytegrove)
 
-> **Before you begin:** Tapo Local is a community-made Home Assistant integration, not an official TP-Link product. It supports specific device types, not every device sold under the Kasa or Tapo names. Most controls work directly on your network; the **Tapo DL100 smart lock needs your Tapo owner's account for initial setup and to renew an expired encrypted session**. See [DL100 information](#tapo-dl100-smart-locks) before adding a lock.
+> **Before you begin:** Tapo Local is a community-made Home Assistant integration, not an official TP-Link product. It supports specific device types, not every device sold under the Kasa or Tapo names. Most controls work directly on your network; the **supported DL-series locks need your Tapo owner's account for initial setup and to renew an expired encrypted session**. See [smart-lock information](#tapo-dl100-smart-locks) before adding a lock.
 
 ## What can I use it for?
 
@@ -80,22 +80,24 @@ Once you know the address, return to **Add integration → Tapo Local**. Enter i
 
 This is often easier than scanning a separate VLAN. Home Assistant still needs permission to reach that device over your network. Never guess an IP address or delete a working entry just to find it.
 
-## Tapo DL100 smart locks
+<a id="tapo-dl100-smart-locks"></a>
 
-The DL100 is different from a normal Kasa switch.
+## Tapo DL-series smart locks
 
-The **DL130** uses the same local protocol and setup steps, so everything in this section applies to it too.
+DL100, DL105, DL110 and DL130 share the native DLKLAP backend rather than the normal Kasa switch backend. The authorization and session setup below apply to all four models; DL105 and DL110 also require lock-state calibration before normal control.
 
 - **During setup:** Tapo Local asks for the original **owner's** Tapo account credentials. It briefly contacts TP-Link to create an encrypted connection to the lock. A shared account may not have permission to authorize that connection.
 - **During normal use:** Home Assistant reads the lock and sends lock/unlock commands over your local network.
 - **If the encrypted session expires:** Home Assistant may use the owner's saved credentials to contact TP-Link again and renew it automatically. The credentials and session material are stored privately by Home Assistant.
-- **If you have two or more DL100s:** Tapo Local checks the locks registered to the owner account. When it cannot match the new lock by its identity, it asks you to select the correct lock by its name and the end of its device ID. **Do not choose a different lock just to get past setup.**
-- **If a DL100 is already working:** Do not delete or add it again. Leave that entry in place.
+- **If you have multiple supported locks:** Tapo Local checks the locks registered to the owner account. When it cannot match the new lock by its identity, it asks you to select the correct lock by its name and the end of its device ID. **Do not choose a different lock just to get past setup.**
+- **If a lock is already working:** Do not delete or add it again. Leave that entry in place.
 - **If you cannot find the lock's IP address:** Use the [device IP lookup guide](docs/FIND_DEVICE_IP.md). The Wi-Fi MAC address (when available) is the one to match against your router—not a Bluetooth address or setup code.
 
-A working DL100 still depends on TP-Link's authorization service whenever a **new** encrypted session is needed. We do not claim that session creation works without the cloud, or that every firmware/version has been tested on real hardware.
+A working DLKLAP lock still depends on TP-Link's authorization service whenever a **new** encrypted session is needed. We do not claim that session creation works without the cloud, or that every firmware/version has been tested on real hardware.
 
-### Fix DL100 setup errors
+<a id="fix-dl100-setup-errors"></a>
+
+### Fix DL-series setup errors
 
 | What Home Assistant says | What to try |
 |---|---|
@@ -116,7 +118,7 @@ If your router changes a device's IP address, you do **not** have to remove it f
 3. Enter the new IP address and submit.
 4. Tapo Local checks the device's identity before saving the change. If the device cannot be verified, the old address stays in place.
 
-This is also the right way to move an existing DL100 to a new address. Your existing entities and automations should keep their identities because you are editing the same entry, not starting over.
+This is also the right way to move an existing supported lock to a new address. Your existing entities and automations should keep their identities because you are editing the same entry, not starting over.
 
 ### Why are there several sections on the integration page?
 
@@ -139,7 +141,7 @@ Keep your working configuration entries. HACS updates replace the integration co
 | Supported fan controls | Fan controls |
 | Supported hubs and child sensors | Motion, contact, leak, temperature, humidity and battery information |
 | Tapo DL100 | Lock control, lock status and battery information |
-| Tapo DL130 | Lock control, lock status and battery information (shares the DL100's local protocol) |
+| Tapo DL130 | Lock control, lock status and battery information (shared DLKLAP backend) |
 | Tapo DL110 | Calibrated local lock control, state and battery; community verified on DLKLAP firmware |
 | Tapo DL105 | Calibrated local lock integration; hardware confirmation pending |
 
@@ -152,7 +154,7 @@ The currently documented hands-on test models are **KS200, KS200M, DL100, DL130 
 - Normal device status and control commands travel directly between Home Assistant and your devices.
 - Local discovery does not send your login details to scanned devices.
 - Supported modern SMART devices authenticate locally; their reusable password-derived protocol data is stored privately, not the plaintext password.
-- **DL100 exception:** the owner's credentials are retained privately because that lock needs TP-Link cloud access when a new encrypted session must be authorized.
+- **DL-series exception:** the owner's credentials are retained privately because supported DLKLAP locks need TP-Link cloud access when a new encrypted session must be authorized.
 - Tapo Local does not use a cloud-control fallback for normal device commands.
 - Use your router/firewall to permit Home Assistant to reach only the device networks and local ports it needs.
 
