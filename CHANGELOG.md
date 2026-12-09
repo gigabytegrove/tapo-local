@@ -5,7 +5,7 @@ Release notes tell you what changed, what to do after updating, and what is stil
 ## 0.7.11-beta.4
 
 ### Added
-- Automatic optional signed access reads for DL105, DL110 and DL130; candidate history and count methods are based on an unmerged python-kasa HTTPS proposal and are not yet hardware-verified over DLKLAP.
+- Automatic optional signed access reads for DL100, DL105, DL110 and DL130; candidate history and count methods are based on an unmerged python-kasa HTTPS proposal and are not yet hardware-verified over DLKLAP.
 - When supported by the response, Home Assistant exposes last unlock method, user label, timestamp, last access result, up to 25 recent records and an access event entity. Unknown data stays unavailable; initial history is not replayed.
 - Privacy-safe diagnostics report candidate read outcomes and recognized field presence, not user names, PINs, biometric data or records.
 

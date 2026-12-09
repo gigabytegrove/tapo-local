@@ -249,4 +249,4 @@ A model appearing in this document means Tapo Local has a compatible implementat
 
 ### Access records — beta.4 development
 
-DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).
+DL100, DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).

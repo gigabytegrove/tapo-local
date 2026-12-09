@@ -26,6 +26,19 @@ def record(t=T, method="fingerprint", user="Test User", **kwargs):
 
 
 class Parsing(unittest.TestCase):
+    def test_all_supported_dlklap_models_are_eligible(self):
+        self.assertEqual(access.MODELS, frozenset(("DL100", "DL105", "DL110", "DL130")))
+
+    def test_dl100_keypad_and_manual_history(self):
+        data = access.normalize({}, {"lock": {"log_list": [
+            record(T + 1, method="keypad", user="Test User", result="success"),
+            {"timestamp": T, "event_type": "lock", "method": "manual"},
+        ]}}, {"lock": {"total_count": 2}})
+        self.assertEqual(data["last_unlock"]["method"], "keypad")
+        self.assertEqual(data["last_result"], "success")
+        self.assertEqual(data["records"][1]["method"], "manual")
+        self.assertEqual(data["total"], 2)
+
     def test_nested_fixture_and_fingerprint(self):
         data = access.normalize({}, {"lock": {"log_list": [
             record(), record(T - 1, method="app"), record()

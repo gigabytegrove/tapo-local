@@ -12,7 +12,7 @@ from typing import Any
 
 from .dl100_backend import DL100ConnectionError, DL100LocalError, DL100SessionError
 
-MODELS = frozenset(("DL105", "DL110", "DL130"))
+MODELS = frozenset(("DL100", "DL105", "DL110", "DL130"))
 POLL_SECONDS = 120
 RETRY_SECONDS = 600
 MAX_RECORDS = 25
