@@ -24,7 +24,8 @@ class TPLinkLockAccessEvent(TPLinkLocalEntity, EventEntity):
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, key="access_event", name="Access event")
         self.cursor = EventCursor()
-        self.cursor.advance(coordinator.lock_access.get("records", []))
+        if coordinator.lock_access.get("history_supported"):
+            self.cursor.advance(coordinator.lock_access.get("records", []))
 
     @property
     def available(self) -> bool:

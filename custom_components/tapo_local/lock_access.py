@@ -102,6 +102,8 @@ def normalize(status: Any, logs: Any, count: Any) -> dict:
             record = _record(item)
             if record is not None:
                 unique[record_key(record)] = record
+    # A nonempty list containing no recognized records is not evidence of support.
+    history = history and (not raw or bool(unique))
     records = sorted(unique.values(), key=lambda item: item["timestamp"], reverse=True)[:MAX_RECORDS]
     total = count.get("total_count")
     if type(total) is not int or not 0 <= total <= 2**31 - 1:
@@ -130,20 +132,27 @@ def normalize(status: Any, logs: Any, count: Any) -> dict:
 
 
 class EventCursor:
-    """Suppress initial/reconnect backfill and duplicate events within one runtime."""
+    """Suppress initial history and duplicate events within one runtime."""
 
     def __init__(self) -> None:
         self.watermark: int | None = None
         self.keys: set[tuple] = set()
+        self.initialized = False
 
     def advance(self, records: list[dict]) -> list[dict]:
+        if not self.initialized:
+            self.initialized = True
+            if records:
+                self.watermark = max(r["timestamp"] for r in records)
+                self.keys = {record_key(r) for r in records if r["timestamp"] == self.watermark}
+            return []
         if not records:
             return []
         newest = max(r["timestamp"] for r in records)
         if self.watermark is None:
             self.watermark = newest
             self.keys = {record_key(r) for r in records if r["timestamp"] == newest}
-            return []
+            return list(reversed(records))
         previous = self.watermark
         emitted = [r for r in reversed(records)
                    if r["timestamp"] > previous

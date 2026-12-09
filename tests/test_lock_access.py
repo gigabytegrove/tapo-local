@@ -91,6 +91,20 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cursor.advance(first), [])
 
 
+    def test_first_record_after_empty_history(self):
+        cursor = access.EventCursor()
+        self.assertEqual(cursor.advance([]), [])
+        new = access.normalize({}, {"log_list": [record(T)]}, {})["records"]
+        self.assertEqual(cursor.advance(new), new)
+        self.assertEqual(cursor.advance(new), [])
+
+    def test_unrecognized_nonempty_history_not_supported(self):
+        data = access.normalize({}, {"log_list": [{"unknown_field": 1}]}, {})
+        self.assertFalse(data["history_supported"])
+        self.assertFalse(data["supported"])
+        self.assertTrue(access.normalize({}, {"log_list": []}, {})["history_supported"])
+
+
 class Reader(unittest.IsolatedAsyncioTestCase):
     async def test_signed_allowlisted_methods(self):
         device = object.__new__(backend.DL100LocalDevice)
