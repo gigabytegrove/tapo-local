@@ -23,7 +23,7 @@ TRANSPORT_XOR = "xor"
 TRANSPORT_SMART = "smart"
 TRANSPORT_DLKLAP = "dlklap"
 
-# Tapo locks that speak the DL100 local DLKLAP protocol (SMART.TAPOLOCK on
+# Tapo locks that speak the local DLKLAP protocol (SMART.TAPOLOCK on
 # HTTP port 80). The DL130 reports device_model "DL130(US)" and uses the same
 # handshake, getLockStatus/getDeviceRunningInfo methods and lock_status values.
 VERIFIED_LOCK_MODELS = ("DL100", "DL130")

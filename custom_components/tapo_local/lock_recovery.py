@@ -12,7 +12,7 @@ from .const import (
     CONF_AUTO_RECOVERY, CONF_RECOVERY_NETWORK, DOMAIN, SUPPORTED_LOCK_MODELS,
     lock_base_model,
 )
-from .dl100_backend import DL100LocalError
+from .dlklap_backend import DLKLAPLocalError
 from .network_scan import (
     async_detect_local_targets, async_scan_local_devices, validate_discovery_target,
 )
@@ -185,7 +185,7 @@ class LockAddressRecovery:
                 if result is not None:
                     _LOGGER.info("Recovered lock address from %s to %s", old_host, host)
                 return result
-            except (ValueError, OSError, TimeoutError, DL100LocalError):
+            except (ValueError, OSError, TimeoutError, DLKLAPLocalError):
                 # Never expose session material or arbitrary remote responses.
                 _LOGGER.debug("Automatic lock address recovery did not verify a new address")
                 return None

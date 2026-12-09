@@ -17,7 +17,7 @@ sys.modules.setdefault("custom_components", cc)
 pkg = types.ModuleType("custom_components.tapo_local")
 pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
-auth = importlib.import_module("custom_components.tapo_local.dl100_auth")
+auth = importlib.import_module("custom_components.tapo_local.dlklap_auth")
 
 
 class DL100ProvisioningTests(unittest.TestCase):
@@ -49,7 +49,7 @@ class DL100ProvisioningTests(unittest.TestCase):
 
 
     def test_control_key_15033_is_safe_and_actionable(self):
-        with self.assertRaises(auth.DL100ProvisioningError) as caught:
+        with self.assertRaises(auth.DLKLAPProvisioningError) as caught:
             auth._parse_control_key_response(
                 b'{"error_code":15033,"msg":"private user info"}'
             )
@@ -66,7 +66,7 @@ class DL100ProvisioningTests(unittest.TestCase):
         )
 
     def test_control_key_missing_reports_only_safe_numeric_code(self):
-        with self.assertRaises(auth.DL100ProvisioningError) as caught:
+        with self.assertRaises(auth.DLKLAPProvisioningError) as caught:
             auth._parse_control_key_response(
                 b'{"code":412,"message":"secret do not print"}'
             )
@@ -76,7 +76,7 @@ class DL100ProvisioningTests(unittest.TestCase):
     def test_control_key_invalid_or_malformed_payload_fails_closed(self):
         for body in (b"not-json", b"[]", b"{}", b'{"result":{"controlKey":"short"}}'):
             with self.subTest(body=body), self.assertRaises(
-                auth.DL100ProvisioningError
+                auth.DLKLAPProvisioningError
             ):
                 auth._parse_control_key_response(body)
 
@@ -98,7 +98,7 @@ class DL100ProvisioningTests(unittest.TestCase):
             b'{"deviceModel":"DL100","deviceId":"one"},'
             b'{"deviceModel":"DL100","deviceId":"two"}]}}')
         with patch.object(auth, "_request", return_value=(200, {}, payload)):
-            with self.assertRaisesRegex(auth.DL100ProvisioningError, "Multiple or no supported Tapo locks found"):
+            with self.assertRaisesRegex(auth.DLKLAPProvisioningError, "Multiple or no supported Tapo locks found"):
                 auth._resolve_device_id("test-token", None)
 
     def test_list_owned_dl100s_returns_all_ids_for_multiple_locks(self):
@@ -113,7 +113,7 @@ class DL100ProvisioningTests(unittest.TestCase):
         with patch.object(auth, "_cloud_login", return_value=("token-redacted", "acc")) as login, patch.object(
             auth, "_request", return_value=(200, {}, payload)
         ) as request:
-            devices = auth.list_owned_dl100_devices(
+            devices = auth.list_owned_dlklap_devices(
                 "owner@example.invalid", "password"
             )
         self.assertEqual(
@@ -128,21 +128,21 @@ class DL100ProvisioningTests(unittest.TestCase):
         with patch.object(auth, "_cloud_login", return_value=("token", "acc")), patch.object(
             auth, "_request", return_value=(500, {}, b"Internal error")
         ):
-            with self.assertRaises(auth.DL100ProvisioningError) as error:
-                auth.list_owned_dl100_devices("owner@example.invalid", "password")
+            with self.assertRaises(auth.DLKLAPProvisioningError) as error:
+                auth.list_owned_dlklap_devices("owner@example.invalid", "password")
         self.assertEqual(error.exception.stage, "cloud_device")
 
     def test_cloud_transport_error_is_classified_and_redacted(self):
         with patch.object(auth, "_cloud_login", side_effect=OSError("secret-password")):
-            with self.assertRaises(auth.DL100ProvisioningError) as raised:
+            with self.assertRaises(auth.DLKLAPProvisioningError) as raised:
                 auth.establish_session("172.20.0.100", "owner@example.invalid", "password")
         self.assertEqual(raised.exception.stage, "cloud_login")
         self.assertNotIn("secret-password", str(raised.exception))
 
     def test_cloud_api_error_is_classified_without_losing_code(self):
         with patch.object(auth, "_cloud_login",
-            side_effect=auth.DL100ProvisioningError("login failed with error_code -202")):
-            with self.assertRaises(auth.DL100ProvisioningError) as raised:
+            side_effect=auth.DLKLAPProvisioningError("login failed with error_code -202")):
+            with self.assertRaises(auth.DLKLAPProvisioningError) as raised:
                 auth.establish_session("172.20.0.100", "owner@example.invalid", "password")
         self.assertEqual(raised.exception.stage, "cloud_login")
         self.assertIn("-202", str(raised.exception))

@@ -329,7 +329,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 and import_bundle.get("device_id")
             ):
                 _LOGGER.info(
-                    "Using saved DL100 local-session identity for %s; "
+                    "Using saved DLKLAP local-session identity for %s; "
                     "skipping python-kasa/XOR and TDP discovery",
                     host,
                 )
@@ -380,7 +380,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     ):
                         _LOGGER.info(
-                            "DL100 saved-session metadata matches the supplied "
+                            "DLKLAP saved-session metadata matches the supplied "
                             "host; verifying the encrypted LAN session directly"
                         )
                         self._pending_dl100 = {
@@ -685,10 +685,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
 
             auth_module = await async_import_module(
-                self.hass, f"{__package__}.dl100_auth"
+                self.hass, f"{__package__}.dlklap_auth"
             )
             establish_session = auth_module.establish_session
-            DL100ProvisioningError = auth_module.DL100ProvisioningError
+            DLKLAPProvisioningError = auth_module.DLKLAPProvisioningError
             selected_device_id = str(
                 user_input.get("_selected_cloud_device") or ""
             ).strip()
@@ -700,13 +700,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._dl100_owner_candidates = {}
                 try:
                     cloud_devices = await self.hass.async_add_executor_job(
-                        auth_module.list_owned_dl100_devices,
+                        auth_module.list_owned_dlklap_devices,
                         str(user_input[CONF_USERNAME]),
                         str(user_input[CONF_PASSWORD]),
                     )
-                except DL100ProvisioningError as exc:
+                except DLKLAPProvisioningError as exc:
                     _LOGGER.warning(
-                        "DL100 owner device selection failed for %s: %s",
+                        "DLKLAP owner device selection failed for %s: %s",
                         pending_host, exc
                     )
                     errors["base"] = (
@@ -716,7 +716,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                 except Exception:
                     _LOGGER.exception(
-                        "Unexpected DL100 owner device lookup failure for %s",
+                        "Unexpected DLKLAP owner device lookup failure for %s",
                         pending_host
                     )
                     errors["base"] = "unknown"
@@ -820,9 +820,9 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             device_id=selected_device_id,
                         )
                     )
-                except DL100ProvisioningError as exc:
+                except DLKLAPProvisioningError as exc:
                     _LOGGER.warning(
-                        "DL100 automatic session provisioning failed for %s: %s",
+                        "DLKLAP automatic session provisioning failed for %s: %s",
                         self._pending_dl100["host"],
                         exc,
                     )
@@ -840,28 +840,28 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     }.get(getattr(exc, "stage", None), "dl100_auth_failed")
                 except Exception:
                     _LOGGER.exception(
-                        "Unexpected DL100 automatic session provisioning failure for %s",
+                        "Unexpected DLKLAP automatic session provisioning failure for %s",
                         self._pending_dl100["host"],
                     )
                     errors["base"] = "unknown"
                 else:
                     session_state = provisioned["session"]
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
-                    DL100LocalDevice = dl100_module.DL100LocalDevice
-                    DL100LocalError = dl100_module.DL100LocalError
+                    DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+                    DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
-                    device = DL100LocalDevice(
+                    device = DLKLAPLocalDevice(
                         self._pending_dl100["host"],
                         session_state=session_state,
                         model=self._pending_dl100.get("model"),
                     )
                     try:
                         state = await device.get_state()
-                    except DL100LocalError as exc:
+                    except DLKLAPLocalError as exc:
                         _LOGGER.warning(
-                            "Fresh DL100 session verification failed for %s: %s",
+                            "Fresh DLKLAP session verification failed for %s: %s",
                             self._pending_dl100["host"],
                             exc,
                         )
@@ -1070,11 +1070,11 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         import_path = self.hass.config.path(DL100_SESSION_IMPORT)
         errors: dict[str, str] = {}
 
-        dl100_module = await async_import_module(
-            self.hass, f"{__package__}.dl100_backend"
+        dlklap_module = await async_import_module(
+            self.hass, f"{__package__}.dlklap_backend"
         )
-        DL100LocalDevice = dl100_module.DL100LocalDevice
-        DL100LocalError = dl100_module.DL100LocalError
+        DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+        DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
         # Prefer the explicit one-time import when present. If it is absent,
         # recover any orphaned private session stores left by an earlier Tapo
@@ -1127,7 +1127,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         import_bundle,
                     )
 
-            device = DL100LocalDevice(
+            device = DLKLAPLocalDevice(
                 self._pending_dl100["host"],
                 session_state=candidate["session"],
                 session_saver=_save_candidate_session,
@@ -1135,10 +1135,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
             try:
                 state = await device.get_state()
-            except DL100LocalError as exc:
+            except DLKLAPLocalError as exc:
                 last_error = exc
                 _LOGGER.debug(
-                    "DL100 saved-session candidate %s did not verify for %s: %s",
+                    "DLKLAP saved-session candidate %s did not verify for %s: %s",
                     candidate["path"],
                     self._pending_dl100["host"],
                     exc,
@@ -1147,13 +1147,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except Exception as exc:
                 last_error = exc
                 _LOGGER.exception(
-                    "Unexpected DL100 local-session verification failure for %s",
+                    "Unexpected DLKLAP local-session verification failure for %s",
                     self._pending_dl100["host"],
                 )
                 continue
 
             _LOGGER.info(
-                "DL100 local-session verification succeeded for %s using %s",
+                "DLKLAP local-session verification succeeded for %s using %s",
                 self._pending_dl100["host"],
                 candidate["source"],
             )
@@ -1193,7 +1193,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if candidates and not errors:
             _LOGGER.warning(
-                "Saved DL100 local sessions did not verify at %s; "
+                "Saved DLKLAP local sessions did not verify at %s; "
                 "offering a fresh owner-authorized session",
                 self._pending_dl100["host"],
             )
@@ -1238,7 +1238,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_TERMINAL_UUID
             )
             auth_module = await async_import_module(
-                self.hass, f"{__package__}.dl100_auth"
+                self.hass, f"{__package__}.dlklap_auth"
             )
             try:
                 provisioned = await self.hass.async_add_executor_job(
@@ -1251,32 +1251,32 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         device_id=str(entry.unique_id),
                     )
                 )
-            except auth_module.DL100ProvisioningError:
+            except auth_module.DLKLAPProvisioningError:
                 _LOGGER.warning(
-                    "DL100 session renewal failed at %s; existing address retained",
+                    "DLKLAP session renewal failed at %s; existing address retained",
                     host,
                 )
                 errors["base"] = "dl100_auth_failed"
             except Exception:
-                _LOGGER.exception("Unexpected DL100 renewal failure at %s", host)
+                _LOGGER.exception("Unexpected DLKLAP renewal failure at %s", host)
                 errors["base"] = "unknown"
             else:
                 if str(provisioned.get("device_id") or "") != str(entry.unique_id):
                     errors["base"] = "wrong_device"
                 else:
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
                     try:
-                        device = dl100_module.DL100LocalDevice(
+                        device = dlklap_module.DLKLAPLocalDevice(
                             host,
                             session_state=provisioned["session"],
                             model=entry.data.get("model"),
                         )
                         state = await device.get_state()
-                    except dl100_module.DL100ConnectionError:
+                    except dlklap_module.DLKLAPConnectionError:
                         errors["base"] = "cannot_connect"
-                    except dl100_module.DL100LocalError:
+                    except dlklap_module.DLKLAPLocalError:
                         errors["base"] = "dl100_auth_failed"
                     except Exception:
                         _LOGGER.exception(
@@ -1310,7 +1310,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 await store.async_save(private_data)
                             except Exception:
                                 _LOGGER.exception(
-                                    "Could not persist verified DL100 renewal at %s",
+                                    "Could not persist verified DLKLAP renewal at %s",
                                     host,
                                 )
                                 errors["base"] = "unknown"
@@ -1366,31 +1366,31 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 needs_refresh = not isinstance(session, dict)
 
                 if not needs_refresh:
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
-                    DL100LocalDevice = dl100_module.DL100LocalDevice
-                    DL100ConnectionError = dl100_module.DL100ConnectionError
-                    DL100SessionError = dl100_module.DL100SessionError
-                    DL100LocalError = dl100_module.DL100LocalError
+                    DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+                    DLKLAPConnectionError = dlklap_module.DLKLAPConnectionError
+                    DLKLAPSessionError = dlklap_module.DLKLAPSessionError
+                    DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
                     try:
-                        device = DL100LocalDevice(
+                        device = DLKLAPLocalDevice(
                             host, session_state=session, model=entry.data.get("model")
                         )
                         state = await device.get_state()
-                    except DL100ConnectionError:
+                    except DLKLAPConnectionError:
                         errors["base"] = "cannot_connect"
-                    except DL100SessionError:
+                    except DLKLAPSessionError:
                         # Session cookies/sequence are allowed to expire. Use
                         # saved owner authorization rather than trapping the
                         # user on an unrecoverable cached session.
                         needs_refresh = True
-                    except DL100LocalError:
+                    except DLKLAPLocalError:
                         errors["base"] = "dl100_session_rejected"
                     except Exception:
                         _LOGGER.exception(
-                            "Unexpected DL100 address verification error for %s", host
+                            "Unexpected DLKLAP address verification error for %s", host
                         )
                         errors["base"] = "unknown"
                     else:
@@ -1411,7 +1411,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 await store.async_save(private_data)
                             except Exception:
                                 _LOGGER.exception(
-                                    "Unable to save DL100 session after address check"
+                                    "Unable to save DLKLAP session after address check"
                                 )
                                 errors["base"] = "unknown"
                             else:

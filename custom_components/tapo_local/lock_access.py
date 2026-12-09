@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import monotonic
 from typing import Any
 
-from .dl100_backend import DL100ConnectionError, DL100LocalError, DL100SessionError
+from .dlklap_backend import DLKLAPConnectionError, DLKLAPLocalError, DLKLAPSessionError
 
 MODELS = frozenset(("DL100", "DL105", "DL110", "DL130"))
 POLL_SECONDS = 120
@@ -183,10 +183,10 @@ class LockAccessReader:
             try:
                 responses[method] = await device.async_read_access(method)
                 outcomes[method] = "response_received"
-            except (DL100ConnectionError, DL100SessionError):
+            except (DLKLAPConnectionError, DLKLAPSessionError):
                 outcomes[method] = "transport_or_signature_failure"
                 break
-            except DL100LocalError:
+            except DLKLAPLocalError:
                 outcomes[method] = "device_rejected"
         snapshot = normalize(responses.get("getLockStatus"), responses.get("getLockLogs"),
                              responses.get("getLockLogCount"))

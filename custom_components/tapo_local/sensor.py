@@ -36,13 +36,13 @@ async def async_setup_entry(
     entities: list[SensorEntity] = []
 
     if coordinator.is_lock:
-        entities.append(TPLinkDL100BatterySensor(coordinator))
+        entities.append(TPLinkDLKLAPBatterySensor(coordinator))
         if coordinator.device.read_only:
             entities.append(TPLinkExperimentalRawStatusSensor(coordinator))
             if is_experimental_lock_model(entry.data.get("model")):
                 entities.append(TPLinkCalibratedStatusSensor(coordinator))
         if coordinator.sysinfo.get("rssi") is not None:
-            entities.append(TPLinkDL100RssiSensor(coordinator))
+            entities.append(TPLinkDLKLAPRssiSensor(coordinator))
         if lock_base_model(entry.data.get("model")) in MODELS:
             for key, name in (
                 ("last_unlock_method", "Last unlock method"),
@@ -88,8 +88,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TPLinkDL100BatterySensor(TPLinkLocalEntity, SensorEntity):
-    """DL100 battery level."""
+class TPLinkDLKLAPBatterySensor(TPLinkLocalEntity, SensorEntity):
+    """DLKLAP lock battery level."""
 
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -108,8 +108,8 @@ class TPLinkDL100BatterySensor(TPLinkLocalEntity, SensorEntity):
         return None
 
 
-class TPLinkDL100RssiSensor(TPLinkLocalEntity, SensorEntity):
-    """DL100 Wi-Fi RSSI when supplied by the lock."""
+class TPLinkDLKLAPRssiSensor(TPLinkLocalEntity, SensorEntity):
+    """DLKLAP lock Wi-Fi RSSI when supplied by the lock."""
 
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT

@@ -92,7 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Tapo Local from a config entry."""
     is_dl100 = entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
 
-    # DL100 has its own local DLKLAP backend and must not depend on
+    # DLKLAP locks have their own local backend and must not depend on
     # python-kasa being healthy. Switch entries still use the managed
     # python-kasa runtime.
     if not is_dl100:
@@ -107,12 +107,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     TPLinkLocalCoordinator = coordinator_module.TPLinkLocalCoordinator
 
     if is_dl100:
-        dl100_module = await async_import_module(
-            hass, f"{__package__}.dl100_backend"
+        dlklap_module = await async_import_module(
+            hass, f"{__package__}.dlklap_backend"
         )
-        DL100LocalDevice = dl100_module.DL100LocalDevice
+        DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
         auth_module = await async_import_module(
-            hass, f"{__package__}.dl100_auth"
+            hass, f"{__package__}.dlklap_auth"
         )
         establish_session = auth_module.establish_session
 
@@ -157,7 +157,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             if not username or not password:
                 raise RuntimeError(
-                    "DL100 owner credentials are unavailable for automatic reauthentication"
+                    "DLKLAP owner credentials are unavailable for automatic reauthentication"
                 )
             provisioned = await hass.async_add_executor_job(
                 partial(
@@ -187,15 +187,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     session_state = await _refresh_dl100_session()
                 except Exception as exc:
                     raise ConfigEntryNotReady(
-                        "DL100 automatic session provisioning failed; reauthorize the lock"
+                        "DLKLAP automatic session provisioning failed; reauthorize the lock"
                     ) from exc
             else:
                 raise ConfigEntryNotReady(
-                    "DL100 session and owner credentials are missing; re-add the device"
+                    "DLKLAP session and owner credentials are missing; re-add the device"
                 )
 
         try:
-            device = DL100LocalDevice(
+            device = DLKLAPLocalDevice(
                 entry.data[CONF_HOST],
                 session_state=session_state,
                 session_saver=_save_private_session,
@@ -219,7 +219,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     )
 
         except Exception as exc:
-            raise ConfigEntryNotReady("DL100 local session is invalid; reauthorize the lock") from exc
+            raise ConfigEntryNotReady("DLKLAP local session is invalid; reauthorize the lock") from exc
     else:
         kasa_module = await async_import_module(
             hass, f"{__package__}.kasa_backend"

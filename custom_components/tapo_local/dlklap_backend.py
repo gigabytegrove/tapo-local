@@ -1,9 +1,9 @@
-"""Local-only DLKLAP runtime for Tapo DL100.
+"""Local-only DLKLAP runtime for supported Tapo locks.
 
 This module restores an already-authorized encrypted LAN session. It contains
 no TP-Link account login, cloud API, handshake0 provisioning, or credential
 fallback. Session material is expected to have been obtained from an authorized
-DL100 session and is advanced/persisted as requests are made.
+DLKLAP session and is advanced/persisted as requests are made.
 """
 
 from __future__ import annotations
@@ -31,16 +31,16 @@ SESSION_COOKIE_NAME = "TP_SESSIONID"
 _LOGGER = logging.getLogger(__name__)
 
 
-class DL100LocalError(TPLinkLocalRuntimeError):
-    """Base DL100 local runtime error."""
+class DLKLAPLocalError(TPLinkLocalRuntimeError):
+    """Base DLKLAP local runtime error."""
 
 
-class DL100SessionError(DL100LocalError):
+class DLKLAPSessionError(DLKLAPLocalError):
     """Saved DLKLAP session is missing, invalid, or rejected."""
 
 
-class DL100ConnectionError(DL100LocalError):
-    """DL100 could not be reached locally."""
+class DLKLAPConnectionError(DLKLAPLocalError):
+    """DLKLAP lock could not be reached locally."""
 
 
 def _sha256(*parts: bytes) -> bytes:
@@ -63,17 +63,17 @@ def _unpad(data: bytes) -> bytes:
 def _extract_json(data: bytes) -> dict[str, Any]:
     start = data.find(b"{")
     if start < 0:
-        raise DL100SessionError("DLKLAP response contained no JSON object")
+        raise DLKLAPSessionError("DLKLAP response contained no JSON object")
     try:
         value, _ = json.JSONDecoder().raw_decode(data[start:].decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise DL100SessionError("DLKLAP response contained invalid JSON") from exc
+        raise DLKLAPSessionError("DLKLAP response contained invalid JSON") from exc
     if not isinstance(value, dict):
-        raise DL100SessionError("DLKLAP response was not a JSON object")
+        raise DLKLAPSessionError("DLKLAP response was not a JSON object")
     return value
 
 
-class DL100LocalSession:
+class DLKLAPLocalSession:
     """Restorable encrypted DLKLAP LAN session."""
 
     def __init__(
@@ -85,11 +85,11 @@ class DL100LocalSession:
         cookie: str,
     ) -> None:
         if len(local_seed) != 16 or len(remote_seed) != 16 or len(lmk) != 32:
-            raise DL100SessionError("Saved DLKLAP session has invalid key sizes")
+            raise DLKLAPSessionError("Saved DLKLAP session has invalid key sizes")
         if seq < 0:
-            raise DL100SessionError("Saved DLKLAP sequence is invalid")
+            raise DLKLAPSessionError("Saved DLKLAP sequence is invalid")
         if not cookie.startswith(f"{SESSION_COOKIE_NAME}="):
-            raise DL100SessionError("Saved DLKLAP session cookie is invalid")
+            raise DLKLAPSessionError("Saved DLKLAP session cookie is invalid")
 
         self.local_seed = local_seed
         self.remote_seed = remote_seed
@@ -106,7 +106,7 @@ class DL100LocalSession:
         return _sha256(tag, self.local_seed, self.remote_seed, self.lmk)
 
     @classmethod
-    def from_state(cls, state: dict[str, Any]) -> "DL100LocalSession":
+    def from_state(cls, state: dict[str, Any]) -> "DLKLAPLocalSession":
         """Restore the exact saved-session format used by the verified probe."""
         try:
             return cls(
@@ -117,7 +117,7 @@ class DL100LocalSession:
                 str(state["cookie"]),
             )
         except (KeyError, TypeError, ValueError) as exc:
-            raise DL100SessionError("Saved DLKLAP session is invalid") from exc
+            raise DLKLAPSessionError("Saved DLKLAP session is invalid") from exc
 
     def export(self) -> dict[str, Any]:
         return {
@@ -141,7 +141,7 @@ class DL100LocalSession:
 
     def decrypt(self, body: bytes) -> dict[str, Any]:
         if len(body) < 48:
-            raise DL100SessionError(
+            raise DLKLAPSessionError(
                 f"DLKLAP encrypted response was too short ({len(body)} bytes)"
             )
 
@@ -155,7 +155,7 @@ class DL100LocalSession:
                 decryptor.update(body[32:]) + decryptor.finalize()
             )
         except ValueError as exc:
-            raise DL100SessionError(
+            raise DLKLAPSessionError(
                 "DLKLAP response could not be decrypted with the saved session"
             ) from exc
         return _extract_json(plaintext)
@@ -165,17 +165,17 @@ def extract_session_state(value: dict[str, Any]) -> dict[str, Any]:
     """Accept either the probe cache wrapper or the raw session object."""
     state = value.get("session") if isinstance(value.get("session"), dict) else value
     if not isinstance(state, dict):
-        raise DL100SessionError("Session import does not contain a session object")
+        raise DLKLAPSessionError("Session import does not contain a session object")
     # Validate before returning a normalized copy.
-    return DL100LocalSession.from_state(state).export()
+    return DLKLAPLocalSession.from_state(state).export()
 
 
 SessionSaver = Callable[[dict[str, Any]], Awaitable[None]]
 SessionRefresher = Callable[[], Awaitable[dict[str, Any]]]
 
 
-class DL100LocalDevice:
-    """Local-only controller for one DL100/DL130 using a restored DLKLAP session."""
+class DLKLAPLocalDevice:
+    """Local-only controller for one supported Tapo DLKLAP lock using a restored DLKLAP session."""
 
     def __init__(
         self,
@@ -189,11 +189,11 @@ class DL100LocalDevice:
     ) -> None:
         self.host = host
         self.timeout = timeout
-        # DL100 and DL130 share this DLKLAP runtime; keep the configured model
+        # Supported Tapo DL-series locks share this DLKLAP runtime; keep the configured model
         # as the fallback when the lock omits it from its running info.
         self.model = str(model or "DL100")
         self._read_only = lock_base_model(self.model) not in VERIFIED_LOCK_MODELS
-        self._session = DL100LocalSession.from_state(session_state)
+        self._session = DLKLAPLocalSession.from_state(session_state)
         self._session_saver = session_saver
         self._session_refresher = session_refresher
         self._request_lock = asyncio.Lock()
@@ -269,20 +269,20 @@ class DL100LocalDevice:
 
     async def _refresh_session(self, reason: str) -> None:
         if self._session_refresher is None:
-            raise DL100SessionError(reason)
+            raise DLKLAPSessionError(reason)
         _LOGGER.warning(
-            "DL100 %s session rejected; establishing a fresh DLKLAP session",
+            "DLKLAP %s session rejected; establishing a fresh DLKLAP session",
             self.host,
         )
         try:
             state = await self._session_refresher()
-            self._session = DL100LocalSession.from_state(state)
+            self._session = DLKLAPLocalSession.from_state(state)
             await self._persist_session()
         except Exception as exc:
-            raise DL100SessionError(
+            raise DLKLAPSessionError(
                 f"{reason}; automatic reauthentication failed"
             ) from exc
-        _LOGGER.info("DL100 %s automatic DLKLAP reauthentication succeeded", self.host)
+        _LOGGER.info("DLKLAP %s automatic DLKLAP reauthentication succeeded", self.host)
 
     async def request(
         self,
@@ -315,7 +315,7 @@ class DL100LocalDevice:
                 or allow_renewal
                 or experimental_target is not None
             ):
-                raise DL100LocalError("Invalid access history read")
+                raise DLKLAPLocalError("Invalid access history read")
             if self.read_only:
                 if not access_read and method not in {"getLockStatus", "getDeviceRunningInfo", "get_device_info"}:
                     if (
@@ -331,7 +331,7 @@ class DL100LocalDevice:
                         or params["lock_status"] != experimental_target
                         or params["sa_user_id"] != "local_1"
                     ):
-                        raise DL100LocalError(
+                        raise DLKLAPLocalError(
                             "Experimental lock: direct write request refused"
                         )
 
@@ -352,22 +352,22 @@ class DL100LocalDevice:
                     # The sequence is uncertain after a transport failure. Keep the
                     # in-memory increment, but do not checkpoint it until a response
                     # is successfully received.
-                    raise DL100ConnectionError(
-                        f"Unable to reach DL100 {self.host}:80: {exc}"
+                    raise DLKLAPConnectionError(
+                        f"Unable to reach DLKLAP lock {self.host}:80: {exc}"
                     ) from exc
 
                 if status == 403:
                     if allow_renewal and attempt == 0 and self._session_refresher is not None:
                         await self._refresh_session(
-                            "DL100 rejected the saved local session (HTTP 403)"
+                            "DLKLAP rejected the saved local session (HTTP 403)"
                         )
                         continue
-                    raise DL100SessionError(
-                        "DL100 rejected the saved local session (HTTP 403)"
+                    raise DLKLAPSessionError(
+                        "DLKLAP rejected the saved local session (HTTP 403)"
                     )
                 if status != 200:
-                    raise DL100ConnectionError(
-                        f"DL100 returned HTTP {status} for {method}"
+                    raise DLKLAPConnectionError(
+                        f"DLKLAP returned HTTP {status} for {method}"
                     )
 
                 try:
@@ -375,11 +375,11 @@ class DL100LocalDevice:
                         expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
                         if len(raw) < 48 or not hmac.compare_digest(raw[:32], expected):
                             _LOGGER.debug("DLKLAP response signature was not verified")
-                            raise DL100SessionError(
+                            raise DLKLAPSessionError(
                                 "DLKLAP could not authenticate the response signature"
                             )
                     decoded = self._session.decrypt(raw)
-                except DL100SessionError as exc:
+                except DLKLAPSessionError as exc:
                     if allow_renewal and attempt == 0 and self._session_refresher is not None:
                         await self._refresh_session(str(exc))
                         continue
@@ -393,18 +393,18 @@ class DL100LocalDevice:
                 result = decoded.get("result")
                 responses = result.get("responses") if isinstance(result, dict) else None
                 if not isinstance(responses, list) or not responses:
-                    raise DL100SessionError(
-                        f"DL100 {method} response had no nested response"
+                    raise DLKLAPSessionError(
+                        f"DLKLAP {method} response had no nested response"
                     )
 
                 item = responses[0]
                 if not isinstance(item, dict):
-                    raise DL100SessionError(
-                        f"DL100 {method} returned an invalid nested response"
+                    raise DLKLAPSessionError(
+                        f"DLKLAP {method} returned an invalid nested response"
                     )
                 if item.get("error_code", 0) != 0:
-                    raise DL100LocalError(
-                        f"DL100 {method} returned error_code {item.get('error_code')}"
+                    raise DLKLAPLocalError(
+                        f"DLKLAP {method} returned error_code {item.get('error_code')}"
                     )
 
                 nested = item.get("result")
@@ -412,14 +412,14 @@ class DL100LocalDevice:
 
                 if method == "setLockStatus":
                     _LOGGER.info(
-                        "DL100 setLockStatus acknowledged by %s at sequence %s",
+                        "DLKLAP setLockStatus acknowledged by %s at sequence %s",
                         self.host,
                         self._session.seq,
                     )
 
                 return result_dict
 
-            raise DL100SessionError("DL100 session retry exhausted")
+            raise DLKLAPSessionError("DLKLAP session retry exhausted")
 
     async def async_relocate(
         self,
@@ -444,7 +444,7 @@ class DL100LocalDevice:
         async with self._request_lock:
             if not can_commit():
                 return None
-            candidate = DL100LocalDevice(
+            candidate = DLKLAPLocalDevice(
                 host, session_state=self.export_session(),
                 timeout=self.timeout, model=self.model,
             )
@@ -471,7 +471,7 @@ class DL100LocalDevice:
                                 info[key] = flattened[key]
                     elif not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
                         return None
-            except DL100LocalError:
+            except DLKLAPLocalError:
                 _LOGGER.debug("Address recovery saved-session verification failed")
                 return None
             finally:
@@ -496,7 +496,7 @@ class DL100LocalDevice:
             try:
                 await self._persist_session()
             except Exception as exc:
-                raise DL100LocalError("Could not save verified lock recovery session") from exc
+                raise DLKLAPLocalError("Could not save verified lock recovery session") from exc
             if not can_commit():
                 return None
             old_host = self.host
@@ -505,7 +505,7 @@ class DL100LocalDevice:
                 commit_host()
             except Exception as exc:
                 self.host = old_host
-                raise DL100LocalError("Could not save verified lock recovery address") from exc
+                raise DLKLAPLocalError("Could not save verified lock recovery address") from exc
             return state
 
     @staticmethod
@@ -523,7 +523,7 @@ class DL100LocalDevice:
         elif method in ("getLockLogs", "getLockLogCount"):
             params = {"lock": {}}
         else:
-            raise DL100LocalError("Unknown access read")
+            raise DLKLAPLocalError("Unknown access read")
         return await self._request(
             method, params, require_signature=True, allow_renewal=False
         )
@@ -555,7 +555,7 @@ class DL100LocalDevice:
         """Set the physical bolt and verify the resulting lock state locally."""
         if self.read_only:
             if not self.experimental_control_enabled:
-                raise DL100LocalError(
+                raise DLKLAPLocalError(
                     "Complete lock status calibration first"
                 )
 
@@ -566,7 +566,7 @@ class DL100LocalDevice:
         action = "LOCK" if locked else "UNLOCK"
 
         _LOGGER.info(
-            "DL100 %s requested for %s (starting sequence %s)",
+            "DLKLAP %s requested for %s (starting sequence %s)",
             action,
             self.host,
             self._session.seq,
@@ -599,7 +599,7 @@ class DL100LocalDevice:
                 last_status = None
 
             _LOGGER.info(
-                "DL100 %s verification %s/3 for %s: lock_status=%s sequence=%s",
+                "DLKLAP %s verification %s/3 for %s: lock_status=%s sequence=%s",
                 action,
                 attempt + 1,
                 self.host,
@@ -609,7 +609,7 @@ class DL100LocalDevice:
 
             if last_status == target_status:
                 _LOGGER.info(
-                    "DL100 %s verified for %s at sequence %s",
+                    "DLKLAP %s verified for %s at sequence %s",
                     action,
                     self.host,
                     self._session.seq,
@@ -617,8 +617,8 @@ class DL100LocalDevice:
                 return
 
             if last_status in (3, 4):
-                raise DL100LocalError(
-                    f"DL100 {action} command was acknowledged but the lock "
+                raise DLKLAPLocalError(
+                    f"DLKLAP {action} command was acknowledged but the lock "
                     f"reported jammed state {last_status}"
                 )
 
@@ -626,13 +626,13 @@ class DL100LocalDevice:
                 await asyncio.sleep(2)
 
         if last_status is None:
-            raise DL100LocalError(
-                f"DL100 {action} command was acknowledged but getLockStatus "
+            raise DLKLAPLocalError(
+                f"DLKLAP {action} command was acknowledged but getLockStatus "
                 "did not return a usable lock_status"
             )
 
-        raise DL100LocalError(
-            f"DL100 {action} command was acknowledged but physical state "
+        raise DLKLAPLocalError(
+            f"DLKLAP {action} command was acknowledged but physical state "
             f"remained lock_status={last_status}"
         )
 
@@ -641,7 +641,7 @@ class DL100LocalDevice:
         """Authenticate the target once before a command; renew the initial read if needed."""
 
         if not self.experimental_control_enabled:
-            raise DL100LocalError("Experimental control authorization changed")
+            raise DLKLAPLocalError("Experimental control authorization changed")
 
         records: list[dict[str, Any]] = []
         status_info: dict[str, Any] = {}
@@ -680,14 +680,14 @@ class DL100LocalDevice:
                 and lock_base_model(reported_model)
                 != lock_base_model(self.model)
             ):
-                raise DL100LocalError(
+                raise DLKLAPLocalError(
                     "Experimental lock model verification failed"
                 )
 
             if method == "getDeviceRunningInfo" and "get_device_info" not in methods:
                 # Do not turn a conflicting identity into a fallback success.
                 if not runtime_identity_matches(records, self.expected_device_id, self.expected_mac, require_evidence=False):
-                    raise DL100LocalError("Experimental lock identity mismatch")
+                    raise DLKLAPLocalError("Experimental lock identity mismatch")
                 if not runtime_identity_matches(records, self.expected_device_id, self.expected_mac, require_evidence=True):
                     methods.append("get_device_info")
 
@@ -697,7 +697,7 @@ class DL100LocalDevice:
             self.expected_mac,
             require_evidence=True,
         ):
-            raise DL100LocalError(
+            raise DLKLAPLocalError(
                 "Experimental lock identity could not be verified"
             )
 
@@ -729,7 +729,7 @@ class DL100LocalDevice:
 
             try:
                 if not self.experimental_control_enabled:
-                    raise DL100LocalError(
+                    raise DLKLAPLocalError(
                         "Experimental control is not authorized"
                     )
 
@@ -740,7 +740,7 @@ class DL100LocalDevice:
                     return
 
                 if not self.experimental_control_enabled:
-                    raise DL100LocalError(
+                    raise DLKLAPLocalError(
                         "Experimental control authorization changed"
                     )
 
@@ -779,7 +779,7 @@ class DL100LocalDevice:
                     if attempt < 2:
                         await asyncio.sleep(2)
 
-                raise DL100LocalError(
+                raise DLKLAPLocalError(
                     "Experimental command was not confirmed by physical status"
                 )
 
@@ -801,10 +801,10 @@ class DL100LocalDevice:
                     self.experimental_last_result,
                 )
 
-                if isinstance(exc, DL100LocalError):
+                if isinstance(exc, DLKLAPLocalError):
                     raise
 
-                raise DL100LocalError(
+                raise DLKLAPLocalError(
                     "Experimental lock operation failed. "
                     "Check the physical bolt and report issue #8."
                 ) from exc

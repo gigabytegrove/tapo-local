@@ -8,7 +8,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TPLinkLocalCoordinator
-from .dl100_backend import DL100LocalDevice, DL100LocalError
+from .dlklap_backend import DLKLAPLocalDevice, DLKLAPLocalError
 from .entity import TPLinkLocalEntity
 from .lock_calibration import calibrated_label
 
@@ -28,10 +28,10 @@ async def async_setup_entry(
     device = coordinator.device
 
     if not device.read_only or device.experimental_control_enabled:
-        async_add_entities([TPLinkDL100Lock(coordinator)])
+        async_add_entities([TPLinkDLKLAPLock(coordinator)])
 
 
-class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
+class TPLinkDLKLAPLock(TPLinkLocalEntity, LockEntity):
     """Control a lock using its existing local DLKLAP session."""
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
@@ -101,11 +101,11 @@ class TPLinkDL100Lock(TPLinkLocalEntity, LockEntity):
 
     async def _async_command(self, locked: bool) -> None:
         device = self.coordinator.device
-        assert isinstance(device, DL100LocalDevice)
+        assert isinstance(device, DLKLAPLocalDevice)
 
         try:
             await device.set_lock(locked)
-        except DL100LocalError as exc:
+        except DLKLAPLocalError as exc:
             await self.coordinator.async_request_refresh()
             raise HomeAssistantError(str(exc)) from exc
 

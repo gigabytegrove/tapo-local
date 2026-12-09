@@ -127,18 +127,18 @@ class DL100MultiLockFlowTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.provisioned = []
         self.auth_module = types.SimpleNamespace(
-            DL100ProvisioningError=ProvisioningError,
-            list_owned_dl100_devices=lambda username, password: self.cloud_devices,
+            DLKLAPProvisioningError=ProvisioningError,
+            list_owned_dlklap_devices=lambda username, password: self.cloud_devices,
             establish_session=self.provision,
         )
         self.backend_module = types.SimpleNamespace(
-            DL100LocalDevice=FakeDL100,
-            DL100LocalError=Exception,
+            DLKLAPLocalDevice=FakeDL100,
+            DLKLAPLocalError=Exception,
         )
         async def importer(hass, path):
-            if path.endswith("dl100_auth"):
+            if path.endswith("dlklap_auth"):
                 return self.auth_module
-            if path.endswith("dl100_backend"):
+            if path.endswith("dlklap_backend"):
                 return self.backend_module
             raise AssertionError(path)
         async def executor(func, *args):

@@ -16,7 +16,7 @@ pkg = types.ModuleType("custom_components.tapo_local")
 pkg.__path__ = [str(ROOT / "custom_components" / "tapo_local")]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
 access = importlib.import_module("custom_components.tapo_local.lock_access")
-backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
+backend = importlib.import_module("custom_components.tapo_local.dlklap_backend")
 
 T = 1705262400
 
@@ -107,18 +107,18 @@ class Parsing(unittest.TestCase):
 
 class Reader(unittest.IsolatedAsyncioTestCase):
     async def test_signed_allowlisted_methods(self):
-        device = object.__new__(backend.DL100LocalDevice)
+        device = object.__new__(backend.DLKLAPLocalDevice)
         device._request = AsyncMock(return_value={})
         await device.async_read_access("getLockLogs")
         device._request.assert_awaited_once_with(
             "getLockLogs", {"lock": {}}, require_signature=True, allow_renewal=False
         )
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.async_read_access("setLockStatus")
 
     async def test_rejected_history_isolated_and_retry_bounded(self):
         device = types.SimpleNamespace(async_read_access=AsyncMock(side_effect=[
-            {}, backend.DL100LocalError("unsupported"), backend.DL100LocalError("unsupported")
+            {}, backend.DLKLAPLocalError("unsupported"), backend.DLKLAPLocalError("unsupported")
         ]))
         reader = access.LockAccessReader()
         self.assertFalse((await reader.async_update(device))["supported"])
@@ -129,7 +129,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
 
     async def test_transport_failure_stops_optional_reads(self):
         device = types.SimpleNamespace(async_read_access=AsyncMock(
-            side_effect=backend.DL100ConnectionError("offline")
+            side_effect=backend.DLKLAPConnectionError("offline")
         ))
         reader = access.LockAccessReader()
         self.assertFalse((await reader.async_update(device))["supported"])

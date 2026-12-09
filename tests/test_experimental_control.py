@@ -7,7 +7,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from test_dl100_backend import backend, _state
+from test_dlklap_backend import backend, _state
 from test_lock_calibration import fixture_entry
 
 identity = importlib.import_module(
@@ -161,7 +161,7 @@ class IdentityTests(unittest.TestCase):
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
     def make_device(self, model="DL110", enabled=True):
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.110",
             session_state=_state(),
             model=model,
@@ -323,7 +323,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         device = self.make_device(enabled=False)
         device._post_sync = Mock()
 
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(True)
 
         device._post_sync.assert_not_called()
@@ -332,7 +332,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         device = self.make_device()
         device._post_sync = Mock()
 
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.request(
                 "setLockStatus",
                 {
@@ -347,7 +347,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         device = self.make_device()
         calls = self.transport(device, wrong_id=True)
 
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(True)
 
         self.assertNotIn("setLockStatus", calls)
@@ -357,7 +357,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(failure=failure):
                 device = self.make_device()
                 calls = self.transport(device, **{failure: True})
-                with self.assertRaises(backend.DL100LocalError):
+                with self.assertRaises(backend.DLKLAPLocalError):
                     await device.set_lock(True)
                 self.assertIn("get_device_info", calls)
                 self.assertNotIn("setLockStatus", calls)
@@ -368,7 +368,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         device = self.make_device()
         calls = self.transport(device, bad_signature=True)
 
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(True)
 
         self.assertNotIn("setLockStatus", calls)
@@ -377,7 +377,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         device = self.make_device()
         calls = self.transport(device, fail_write=True)
 
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(True)
 
         self.assertEqual(calls.count("setLockStatus"), 1)
@@ -397,7 +397,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             "sleep",
             new=AsyncMock(),
         ):
-            with self.assertRaises(backend.DL100LocalError):
+            with self.assertRaises(backend.DLKLAPLocalError):
                 await device.set_lock(True)
 
         self.assertEqual(calls.count("setLockStatus"), 1)

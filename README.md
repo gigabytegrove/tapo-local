@@ -50,7 +50,7 @@ You can also use the [Add to HACS badge](https://my.home-assistant.io/redirect/h
 
 1. Open the [latest public release](https://github.com/gigabytegrove/tapo-local/releases/latest) on GitHub and download its **Source code (zip)**.
 2. Unzip it on your computer.
-3. Copy the **entire** `custom_components/tapo_local` folder into your Home Assistant configuration folder. The final location inside Home Assistant must be `/config/custom_components/tapo_local/`, containing `manifest.json` and the other integration files.
+3. Copy the **entire** `custom_components/tapo_local` folder into your Home Assistant configuration folder. For a manual upgrade, stop Home Assistant, back up the existing code folder outside `custom_components`, and replace that folder rather than merging files into it. Leave the configuration, `.storage` and other integration directories untouched. The final location inside Home Assistant must be `/config/custom_components/tapo_local/`, containing `manifest.json` and the other integration files.
 4. Restart Home Assistant.
 5. Follow steps 7–9 above to add a device.
 
@@ -58,7 +58,7 @@ If you use Home Assistant Container, copy the folder into the host directory mou
 
 ### Python dependency: no manual installation needed
 
-Home Assistant installs Tapo Local's required `python-kasa>=0.11.0.1,<0.13.0` dependency automatically from the integration manifest. **Do not run `pip install` inside a normal Home Assistant installation.** For a separate developer Python environment, see [Contributing](CONTRIBUTING.md).
+Home Assistant installs Tapo Local's required `python-kasa>=0.11.0.1,<0.14.0` dependency automatically from the integration manifest. **Do not run `pip install` inside a normal Home Assistant installation.** For a separate developer Python environment, see [Contributing](CONTRIBUTING.md).
 
 ## Find devices automatically
 
@@ -128,7 +128,7 @@ Home Assistant shows **one entry for each device** because that is how Tapo Loca
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Tapo Local** to check the integration version and your existing entries.
 
-Keep your working configuration entries. If you installed manually, replace only the `custom_components/tapo_local` code with the files from the latest release, then restart Home Assistant. Make a Home Assistant backup before changing integrations, particularly when you have a working smart-lock session.
+Keep your working configuration entries. HACS updates replace the integration code; restart Home Assistant after updating. For manual upgrades, back up Home Assistant, stop it, move the existing `custom_components/tapo_local` code directory outside `custom_components`, install the complete new code directory, then start Home Assistant. Do not merge the old and new files or modify `.storage`. Version 0.8.0 renames the shared lock modules to `dlklap_backend.py` and `dlklap_auth.py` without changing saved session keys, entry IDs or entity IDs.
 
 ## Supported device types
 

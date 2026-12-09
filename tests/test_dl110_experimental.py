@@ -18,9 +18,9 @@ pkg = types.ModuleType("custom_components.tapo_local")
 pkg.__path__ = [str(ROOT / "custom_components" / "tapo_local")]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
 const = importlib.import_module("custom_components.tapo_local.const")
-backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
+backend = importlib.import_module("custom_components.tapo_local.dlklap_backend")
 scan = importlib.import_module("custom_components.tapo_local.network_scan")
-auth = importlib.import_module("custom_components.tapo_local.dl100_auth")
+auth = importlib.import_module("custom_components.tapo_local.dlklap_auth")
 
 
 def session():
@@ -71,7 +71,7 @@ class DiscoveryTests(unittest.TestCase):
             {"deviceModel": "DL110(US)", "deviceId": "test-lock", "alias": "Entry"},
         ]}}).encode()
         with patch.object(auth, "_request", return_value=(200, {}, payload)):
-            self.assertEqual(auth._owned_dl100_list("test-token")[0]["model"], "DL110(US)")
+            self.assertEqual(auth._owned_dlklap_list("test-token")[0]["model"], "DL110(US)")
 
     def test_only_bounded_status_values_are_exposed(self):
         for raw, expected in [(0, 0), (4, 4), ("12", 12), ("Locked", "locked"),
@@ -83,37 +83,37 @@ class DiscoveryTests(unittest.TestCase):
 
 class BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_physical_commands_rejected_before_transport(self):
-        device = backend.DL100LocalDevice("192.0.2.110", session_state=session(), model="DL110(US)")
+        device = backend.DLKLAPLocalDevice("192.0.2.110", session_state=session(), model="DL110(US)")
         with patch.object(device, "_post_sync") as post:
             for state in (True, False):
-                with self.assertRaises(backend.DL100LocalError):
+                with self.assertRaises(backend.DLKLAPLocalError):
                     await device.set_lock(state)
             for method in ("setLockStatus", "multipleRequest", "setLockConfig"):
-                with self.assertRaises(backend.DL100LocalError):
+                with self.assertRaises(backend.DLKLAPLocalError):
                     await device.request(method, {})
             post.assert_not_called()
         self.assertEqual(device.export_session(), session())
 
     async def test_read_only_status_is_not_reinterpreted(self):
-        device = backend.DL100LocalDevice("192.0.2.110", session_state=session(), model="DL110")
+        device = backend.DLKLAPLocalDevice("192.0.2.110", session_state=session(), model="DL110")
         device.request = AsyncMock(side_effect=[{"lock_status": 7}, {"battery": 80, "model": "DL100"}])
         state = await device.get_state()
         self.assertEqual(state["sysinfo"]["lock_status"], 7)
         self.assertTrue(device.read_only)
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(True)
 
     async def test_discovered_unverified_model_latches_guard(self):
-        device = backend.DL100LocalDevice("192.0.2.110", session_state=session(), model="DL100")
+        device = backend.DLKLAPLocalDevice("192.0.2.110", session_state=session(), model="DL100")
         device.request = AsyncMock(side_effect=[{"lock_status": 7}, {"model": "DL110(US)"}])
         await device.get_state()
         self.assertTrue(device.read_only)
-        with self.assertRaises(backend.DL100LocalError):
+        with self.assertRaises(backend.DLKLAPLocalError):
             await device.set_lock(False)
 
     def test_verified_models_keep_control(self):
         for model in ("DL100", "DL130(US)"):
-            device = backend.DL100LocalDevice("192.0.2.100", session_state=session(), model=model)
+            device = backend.DLKLAPLocalDevice("192.0.2.100", session_state=session(), model=model)
             self.assertFalse(device.read_only)
 
 
@@ -147,7 +147,7 @@ class CommunityPortTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_dl105_remains_read_only(self):
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.105",
             session_state=session(),
             model="DL105(US)",
@@ -157,10 +157,10 @@ class CommunityPortTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(device, "_post_sync") as post:
             for locked in (True, False):
-                with self.assertRaises(backend.DL100LocalError):
+                with self.assertRaises(backend.DLKLAPLocalError):
                     await device.set_lock(locked)
 
-            with self.assertRaises(backend.DL100LocalError):
+            with self.assertRaises(backend.DLKLAPLocalError):
                 await device.request(
                     "setLockStatus",
                     {"lock_status": 0, "sa_user_id": "local_1"},
@@ -171,7 +171,7 @@ class CommunityPortTests(unittest.IsolatedAsyncioTestCase):
     async def test_running_info_cannot_override_bolt_status(self):
         for model in ("DL105", "DL110"):
             with self.subTest(model=model):
-                device = backend.DL100LocalDevice(
+                device = backend.DLKLAPLocalDevice(
                     "192.0.2.110",
                     session_state=session(),
                     model=model,
@@ -188,7 +188,7 @@ class CommunityPortTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(device.read_only)
 
     async def test_missing_status_is_not_filled_from_metadata(self):
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.110",
             session_state=session(),
             model="DL110",

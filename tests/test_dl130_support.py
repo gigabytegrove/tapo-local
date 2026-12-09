@@ -23,8 +23,8 @@ pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
 
 const = importlib.import_module("custom_components.tapo_local.const")
-auth = importlib.import_module("custom_components.tapo_local.dl100_auth")
-backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
+auth = importlib.import_module("custom_components.tapo_local.dlklap_auth")
+backend = importlib.import_module("custom_components.tapo_local.dlklap_backend")
 scan = importlib.import_module("custom_components.tapo_local.network_scan")
 
 
@@ -95,7 +95,7 @@ class DL130CloudListTests(unittest.TestCase):
         with patch.object(
             auth, "_cloud_login", return_value=("token-redacted", "acc")
         ), patch.object(auth, "_request", return_value=(200, {}, payload)):
-            devices = auth.list_owned_dl100_devices(
+            devices = auth.list_owned_dlklap_devices(
                 "owner@example.invalid", "password"
             )
         by_id = {d["device_id"]: d for d in devices}
@@ -117,7 +117,7 @@ class DL130CloudListTests(unittest.TestCase):
         with patch.object(
             auth, "_cloud_login", return_value=("token-redacted", "acc")
         ), patch.object(auth, "_request", return_value=(200, {}, payload)):
-            devices = auth.list_owned_dl100_devices(
+            devices = auth.list_owned_dlklap_devices(
                 "owner@example.invalid", "password"
             )
         by_id = {d["device_id"]: d["alias"] for d in devices}
@@ -145,7 +145,7 @@ class DL130CloudListTests(unittest.TestCase):
 
 class DL130BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_state_falls_back_to_configured_model(self) -> None:
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.130", session_state=_state(), model="DL130(US)"
         )
         device.request = AsyncMock(side_effect=[{"lock_status": 0}, {"battery": 90}])
@@ -154,7 +154,7 @@ class DL130BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["sysinfo"]["mic_type"], "SMART.TAPOLOCK")
 
     async def test_reported_model_wins_over_configured_model(self) -> None:
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.130", session_state=_state(), model="DL130"
         )
         device.request = AsyncMock(
@@ -164,7 +164,7 @@ class DL130BackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["sysinfo"]["model"], "DL130(US)")
 
     async def test_default_model_is_still_dl100(self) -> None:
-        device = backend.DL100LocalDevice("192.0.2.100", session_state=_state())
+        device = backend.DLKLAPLocalDevice("192.0.2.100", session_state=_state())
         device.request = AsyncMock(side_effect=[{"lock_status": 0}, {}])
         state = await device.get_state()
         self.assertEqual(state["sysinfo"]["model"], "DL100")

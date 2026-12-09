@@ -38,12 +38,14 @@ The new access-record capabilities still require hardware confirmation across su
 - Expanded privacy-safe diagnostics and access-record handling.
 - Improved device-name decoding during account selection.
 - Extended the bounded python-kasa dependency range to include 0.13.x, which Home Assistant 2026.12 uses.
+- Renamed the shared lock backend and authorization modules to reflect the DLKLAP protocol used by DL100, DL105, DL110 and DL130. Existing configuration, stored credentials, session keys and entity identities remain unchanged.
 
 ### Upgrade notes
 
 Existing stable and beta users can update through HACS normally and restart Home Assistant.
 
 - Keep existing configuration entries, device identities, saved sessions and calibration.
+- HACS users update and restart normally. Manual upgrades must replace the complete integration code directory rather than merge files; do not modify `.storage`.
 - Previously calibrated locks do not require re-pairing or recalibration.
 - DL105 physical operation, session renewal and automatic address recovery still need additional hardware confirmation.
 - See [access-record qualification](https://github.com/gigabytegrove/tapo-local/blob/main/docs/LOCK_ACCESS_RECORDS.md) for supported data and limitations.

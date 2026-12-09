@@ -23,7 +23,7 @@ async def async_setup_entry(
     entities: list[BinarySensorEntity] = []
 
     if coordinator.is_lock:
-        entities.append(TPLinkDL100LowBatteryBinarySensor(coordinator))
+        entities.append(TPLinkDLKLAPLowBatteryBinarySensor(coordinator))
         async_add_entities(entities)
         return
 
@@ -56,8 +56,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TPLinkDL100LowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
-    """DL100 low-battery warning."""
+class TPLinkDLKLAPLowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
+    """DLKLAP lock low-battery warning."""
 
     _attr_device_class = BinarySensorDeviceClass.BATTERY
 

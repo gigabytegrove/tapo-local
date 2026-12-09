@@ -18,7 +18,7 @@ pkg = types.ModuleType("custom_components.tapo_local")
 pkg.__path__ = [str(ROOT / "custom_components" / "tapo_local")]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
 recovery = importlib.import_module("custom_components.tapo_local.lock_recovery")
-backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
+backend = importlib.import_module("custom_components.tapo_local.dlklap_backend")
 scan = importlib.import_module("custom_components.tapo_local.network_scan")
 access = importlib.import_module("custom_components.tapo_local.lock_access")
 
@@ -80,7 +80,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
     def make_device(self, model="DL100"):
         self.saver = AsyncMock()
         self.refresher = AsyncMock()
-        return backend.DL100LocalDevice(
+        return backend.DLKLAPLocalDevice(
             "172.20.0.100", session_state=saved_session(), model=model,
             session_saver=self.saver, session_refresher=self.refresher,
         )
@@ -116,7 +116,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         commits = []
         def commit():
             commits.append(device.host)
-        with patch.object(backend.DL100LocalDevice, "_post_sync", autospec=True, side_effect=self.post):
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True, side_effect=self.post):
             state = await device.async_relocate(
                 "172.20.0.99", expected_id="stable-lock-id",
                 can_commit=lambda: True, commit_host=commit,
@@ -134,7 +134,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(signed=signed, identity=identity):
                 device = self.make_device()
                 with patch.object(
-                    backend.DL100LocalDevice, "_post_sync", autospec=True,
+                    backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
                     side_effect=lambda dev, body, seq: self.post(dev, body, seq, signed=signed, identity=identity),
                 ):
                     state = await device.async_relocate(
@@ -149,14 +149,14 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_session_and_read_only_model(self):
         device = self.make_device()
-        with patch.object(backend.DL100LocalDevice, "_post_sync", return_value=(403, b"")):
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", return_value=(403, b"")):
             self.assertIsNone(await device.async_relocate(
                 "172.20.0.99", expected_id="stable-lock-id", can_commit=lambda: True,
                 commit_host=lambda: self.fail("unexpected move"),
             ))
         self.refresher.assert_not_awaited()
         device = self.make_device("DL110")
-        with patch.object(backend.DL100LocalDevice, "_post_sync") as post:
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync") as post:
             self.assertIsNone(await device.async_relocate(
                 "172.20.0.99", expected_id="stable-lock-id", can_commit=lambda: True,
                 commit_host=lambda: self.fail("unexpected move"),
@@ -170,7 +170,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
                     device = self.make_device(model)
                     device.configure_experimental_identity(expected_id="stable-lock-id", control_gate=lambda: True)
                     commits = []
-                    with patch.object(backend.DL100LocalDevice, "_post_sync", autospec=True,
+                    with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
                                       side_effect=lambda dev, body, seq: self.post(dev, body, seq, identity=identity)):
                         state = await device.async_relocate("172.20.0.99", expected_id="stable-lock-id",
                                                           can_commit=lambda: True, commit_host=lambda: commits.append(device.host))
@@ -186,8 +186,8 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_storage_failure_does_not_update_address(self):
         device = self.make_device()
         self.saver.side_effect = OSError("fixture")
-        with patch.object(backend.DL100LocalDevice, "_post_sync", autospec=True, side_effect=self.post):
-            with self.assertRaises(backend.DL100LocalError):
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True, side_effect=self.post):
+            with self.assertRaises(backend.DLKLAPLocalError):
                 await device.async_relocate(
                     "172.20.0.99", expected_id="stable-lock-id", can_commit=lambda: True,
                     commit_host=lambda: self.fail("unexpected move"),
@@ -291,11 +291,11 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         self.UpdateFailed = UpdateFailed
         namespace = {
-            "Any": object, "DL100ConnectionError": backend.DL100ConnectionError,
+            "Any": object, "DLKLAPConnectionError": backend.DLKLAPConnectionError,
             "TPLinkLocalRuntimeError": backend.TPLinkLocalRuntimeError,
             "UpdateFailed": UpdateFailed, "deepcopy": copy.deepcopy,
             "_LOGGER": logging.getLogger("test_recovery_coordinator"),
-            "DL100_CONNECTION_GRACE_POLLS": 2,
+            "DLKLAP_CONNECTION_GRACE_POLLS": 2,
         }
         exec(compile(ast.fix_missing_locations(ast.Module(
             body=[method], type_ignores=[]
@@ -310,8 +310,8 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             sysinfo=self.old_data["sysinfo"],
             entry=types.SimpleNamespace(title="Fixture lock"),
             device=types.SimpleNamespace(get_state=AsyncMock(
-                side_effect=backend.DL100ConnectionError("fixture connection failure")
-            ), async_read_access=AsyncMock(side_effect=backend.DL100LocalError("unsupported access read"))),
+                side_effect=backend.DLKLAPConnectionError("fixture connection failure")
+            ), async_read_access=AsyncMock(side_effect=backend.DLKLAPLocalError("unsupported access read"))),
             _address_recovery=types.SimpleNamespace(
                 try_recover=AsyncMock(return_value=self.new_data)
             ),
@@ -360,7 +360,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator._address_recovery.try_recover.assert_awaited_once()
 
     async def test_session_error_does_not_trigger_address_scan(self):
-        self.coordinator.device.get_state.side_effect = backend.DL100SessionError("fixture session error")
+        self.coordinator.device.get_state.side_effect = backend.DLKLAPSessionError("fixture session error")
         with self.assertRaises(self.UpdateFailed):
             await self.poll(self.coordinator)
         self.coordinator._address_recovery.try_recover.assert_not_awaited()
