@@ -20,6 +20,7 @@ sys.modules.setdefault("custom_components.tapo_local", pkg)
 recovery = importlib.import_module("custom_components.tapo_local.lock_recovery")
 backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
 scan = importlib.import_module("custom_components.tapo_local.network_scan")
+access = importlib.import_module("custom_components.tapo_local.lock_access")
 
 
 def saved_session():
@@ -304,22 +305,31 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.new_data = {"sysinfo": {"model": "DL100", "lock_status": 1}}
         self.coordinator = types.SimpleNamespace(
             is_lock=True, _last_good_data=self.old_data,
+            lock_access_reader=access.LockAccessReader(), lock_access={},
             _consecutive_connection_failures=0, model="DL100", has_pir=False,
             sysinfo=self.old_data["sysinfo"],
             entry=types.SimpleNamespace(title="Fixture lock"),
             device=types.SimpleNamespace(get_state=AsyncMock(
                 side_effect=backend.DL100ConnectionError("fixture connection failure")
-            )),
+            ), async_read_access=AsyncMock(side_effect=backend.DL100LocalError("unsupported access read"))),
             _address_recovery=types.SimpleNamespace(
                 try_recover=AsyncMock(return_value=self.new_data)
             ),
         )
 
+    def assert_recovered_state(self, result):
+        self.assertEqual(result["sysinfo"], self.new_data["sysinfo"])
+        self.assertEqual(result["lock_access"], self.coordinator.lock_access)
+        self.assertFalse(result["lock_access"]["supported"])
+        self.assertEqual(self.coordinator._last_good_data, result)
+        self.assertEqual(self.coordinator.device.async_read_access.await_count, 3)
+
     async def test_grace_polls_then_recovery_updates_fresh_state(self):
         for _ in range(2):
             self.assertEqual(await self.poll(self.coordinator), self.old_data)
         self.coordinator._address_recovery.try_recover.assert_not_awaited()
-        self.assertEqual(await self.poll(self.coordinator), self.new_data)
+        self.coordinator.device.async_read_access.assert_not_awaited()
+        self.assert_recovered_state(await self.poll(self.coordinator))
         self.coordinator._address_recovery.try_recover.assert_awaited_once()
         self.assertEqual(self.coordinator._consecutive_connection_failures, 0)
         self.assertEqual(self.coordinator.sysinfo["lock_status"], 1)
@@ -332,7 +342,21 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_initial_connection_failure_can_trigger_recovery(self):
         self.coordinator._last_good_data = None
-        self.assertEqual(await self.poll(self.coordinator), self.new_data)
+        self.assert_recovered_state(await self.poll(self.coordinator))
+        self.coordinator._address_recovery.try_recover.assert_awaited_once()
+
+    async def test_recovered_lock_reports_supported_access_history(self):
+        self.coordinator._last_good_data = None
+        self.coordinator.device.async_read_access.side_effect = [
+            {}, {"lock": {"log_list": [{"timestamp": 1705262400,
+                 "event_type": "unlock", "method": "keypad"}]}},
+            {"lock": {"total_count": 1}},
+        ]
+        result = await self.poll(self.coordinator)
+        self.assertEqual(result["sysinfo"], self.new_data["sysinfo"])
+        self.assertTrue(result["lock_access"]["history_supported"])
+        self.assertEqual(result["lock_access"]["last_unlock"]["method"], "keypad")
+        self.assertEqual(self.coordinator._last_good_data, result)
         self.coordinator._address_recovery.try_recover.assert_awaited_once()
 
     async def test_session_error_does_not_trigger_address_scan(self):
