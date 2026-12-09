@@ -19,21 +19,22 @@ Thanks for helping. Bug reports and device suggestions are welcome even if you d
 
 ## Run tests for developers
 
-Use Python 3.13 or the version specified in the [validation workflow](.github/workflows/validate.yml), from the repository root:
+Use Python 3.13 in a separate development environment, from the repository root. GitHub Actions are disabled and must not be added; all validation and publication are maintainer-controlled.
 
 ~~~bash
 python3 -m pip install 'python-kasa[speedups]==0.11.0.1'
+# Repeat the tests in separate environments for 0.12.0 and 0.13.0.
 python3 -m compileall -q custom_components/tapo_local
 python3 -m unittest discover -s tests -v
-python3 tools/render_release_notes.py 0.7.9
+python3 tools/render_release_notes.py "$(python3 -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/tapo_local/manifest.json").read_text())["version"])')"
 ~~~
 
-These commands are for a separate development environment, not for installing Tapo Local inside Home Assistant. Normal Home Assistant installations manage their Python dependencies automatically.
+The shared DL-series protocol implementation lives in `dlklap_backend.py` and `dlklap_auth.py`. Keep legacy persisted configuration and private storage identifiers unchanged when refactoring Python modules. These commands are for a separate development environment, not for installing Tapo Local inside Home Assistant. Normal Home Assistant installations manage their Python dependencies automatically.
 
 ## Release notes and reviews
 
 - The installed version is read from custom_components/tapo_local/manifest.json.
 - Add a matching version heading to CHANGELOG.md before requesting a public version bump.
-- Use **Added**, **Changed**, **Fixed**, **Security**, **Upgrade notes**, and **Known limitations** when relevant. Do not invent tests or claim real-device verification based on CI.
+- Use **Added**, **Changed**, **Fixed**, **Security**, **Upgrade notes**, and **Known limitations** when relevant. Do not invent tests or claim real-device verification based on automated tests.
 - A public version is released only after a reviewed dev-to-main pull request and passing validation. Documentation-only dev commits do not change the public version.
 - Follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md), [security policy](SECURITY.md), and [code of conduct](CODE_OF_CONDUCT.md).

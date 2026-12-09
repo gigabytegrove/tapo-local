@@ -16,7 +16,13 @@ import socket
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .const import SUPPORTED_LEGACY_DEVICE_TYPES, SUPPORTED_SMART_FAMILIES
+from .const import (
+    SUPPORTED_LEGACY_DEVICE_TYPES,
+    SUPPORTED_SMART_FAMILIES,
+    is_supported_lock_model,
+    is_experimental_lock_model,
+    is_experimental_dlklap_discovery,
+)
 from .discovery import _build_tdp_packet
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,7 +106,9 @@ def _candidate_from_packet(
             if family not in SUPPORTED_SMART_FAMILIES and family != "SMART.TAPOLOCK":
                 return None
             model = str(identity.get("device_model") or "").split("(", 1)[0].strip()
-            if family == "SMART.TAPOLOCK" and model != "DL100":
+            if family == "SMART.TAPOLOCK" and not is_supported_lock_model(model):
+                return None
+            if is_experimental_lock_model(model) and not is_experimental_dlklap_discovery(identity):
                 return None
             if not model:
                 return None
@@ -231,6 +239,7 @@ async def async_scan_local_devices(
     target: str = DEFAULT_DISCOVERY_TARGET,
     *,
     progress_callback: Callable[[float], Any] | None = None,
+    lock_only: bool = False,
 ) -> list[dict[str, str]]:
     """Scan an approved CIDR incrementally without materializing 65k tasks.
 
@@ -253,6 +262,8 @@ async def async_scan_local_devices(
         (20002, _build_tdp_packet()),
         (20004, _build_tdp_packet()),
     )
+    if lock_only:
+        probes = tuple(probe for probe in probes if probe[0] in (20002, 20004))
     discovered: dict[str, dict[str, str]] = {}
     finished = asyncio.Event()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -286,7 +297,7 @@ async def async_scan_local_devices(
                 for index, host in enumerate(targets, start=1):
                     address = str(host)
                     sent += await _send(sock, address, probes)
-                    if address != broadcast_target and address not in discovered:
+                    if not lock_only and address != broadcast_target and address not in discovered:
                         pending.add(asyncio.create_task(_tcp_probe_legacy(address)))
                     if len(pending) >= 64:
                         done, pending = await asyncio.wait(

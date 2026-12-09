@@ -1,6 +1,6 @@
-"""DL100 cloud-assisted DLKLAP session provisioning.
+"""Cloud-assisted DLKLAP session provisioning for Tapo locks.
 
-The DL100 requires TP-Link's cloud only to mint a fresh control key for each
+These DLKLAP locks require TP-Link's cloud only to mint a fresh control key for each
 DLKLAP session. After the handshake completes, normal status and lock/unlock
 traffic is local to the LAN.
 """
@@ -23,10 +23,13 @@ from urllib.parse import quote
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from .const import is_supported_lock_model
+from .lock_identity import extract_mac
+
 SESSION_COOKIE_NAME = "TP_SESSIONID"
 
 
-class DL100ProvisioningError(Exception):
+class DLKLAPProvisioningError(Exception):
     """Fresh DLKLAP session establishment failed, with a safe stage identifier."""
 
     def __init__(
@@ -46,12 +49,12 @@ def _provision_stage(stage: str):
     """Classify failures without exposing tokens, credentials or endpoint URLs."""
     try:
         yield
-    except DL100ProvisioningError as exc:
+    except DLKLAPProvisioningError as exc:
         if not exc.stage:
             exc.stage = stage
         raise
     except (OSError, TimeoutError, http.client.HTTPException, ssl.SSLError) as exc:
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             f"{stage} connection failed ({type(exc).__name__})", stage=stage
         ) from exc
 
@@ -139,23 +142,44 @@ def _cloud_login(
         body=json.dumps(body, separators=(",", ":")),
     )
     if status != 200:
-        raise DL100ProvisioningError(f"Tapo cloud login returned HTTP {status}")
+        raise DLKLAPProvisioningError(f"Tapo cloud login returned HTTP {status}")
     try:
         value = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise DL100ProvisioningError("Tapo cloud login returned invalid JSON") from exc
+        raise DLKLAPProvisioningError("Tapo cloud login returned invalid JSON") from exc
     if value.get("error_code") != 0:
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             f"Tapo cloud login failed with error_code {value.get('error_code')}"
         )
     result = value.get("result")
     if not isinstance(result, dict) or not result.get("token") or result.get("accountId") is None:
-        raise DL100ProvisioningError("Tapo cloud login returned no token/account ID")
+        raise DLKLAPProvisioningError("Tapo cloud login returned no token/account ID")
     return str(result["token"]), str(result["accountId"])
 
 
-def _owned_dl100_list(token: str) -> list[dict[str, str]]:
-    """List owner-account DL100s without logging tokens, IDs or cloud payloads."""
+def _decode_alias(value: str) -> str:
+    """Return a readable lock name from the cloud device list.
+
+    Tapo's getDeviceList returns nicknames base64-encoded (for example
+    "RnJvbnQgR2F0ZQ==" for "Front Gate"). Decode them when they
+    are valid base64 of printable UTF-8; otherwise keep the value unchanged.
+    """
+    text = value.strip()
+    if not text or len(text) % 4 or not all(
+        ch.isalnum() or ch in "+/=" for ch in text
+    ):
+        return text
+    try:
+        decoded = base64.b64decode(text, validate=True).decode("utf-8").strip()
+    except (ValueError, UnicodeDecodeError):
+        return text
+    if decoded and decoded.isprintable():
+        return decoded
+    return text
+
+
+def _owned_dlklap_list(token: str) -> list[dict[str, str]]:
+    """List owner-account supported DLKLAP locks without logging tokens, IDs or cloud payloads."""
     status, _, raw = _request(
         "https",
         "wap.tplinkcloud.com",
@@ -164,24 +188,24 @@ def _owned_dl100_list(token: str) -> list[dict[str, str]]:
         body=json.dumps({"method": "getDeviceList"}, separators=(",", ":")),
     )
     if status != 200:
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             f"getDeviceList returned HTTP {status}", stage="cloud_device"
         )
     try:
         value = json.loads(raw)
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             "getDeviceList returned invalid JSON", stage="cloud_device"
         ) from exc
     if not isinstance(value, dict) or value.get("error_code") != 0:
         code = value.get("error_code") if isinstance(value, dict) else None
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             f"getDeviceList failed (error_code {code})", stage="cloud_device"
         )
     result = value.get("result")
     devices = result.get("deviceList") if isinstance(result, dict) else None
     if not isinstance(devices, list):
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             "getDeviceList returned no device list", stage="cloud_device"
         )
     found: dict[str, dict[str, str]] = {}
@@ -190,19 +214,25 @@ def _owned_dl100_list(token: str) -> list[dict[str, str]]:
             continue
         model = str(item.get("deviceModel") or "")
         device_id = str(item.get("deviceId") or "").strip()
-        if "DL100" not in model.upper() or not device_id:
+        if not is_supported_lock_model(model) or not device_id:
             continue
-        alias = str(item.get("alias") or item.get("deviceName") or "DL100").strip()
-        found[device_id] = {"device_id": device_id, "alias": alias[:90], "model": model}
+        alias = _decode_alias(
+            str(item.get("alias") or item.get("deviceName") or "")
+        ) or model or "Tapo lock"
+        record = {"device_id": device_id, "alias": alias[:90], "model": model}
+        mac = extract_mac(item)
+        if mac is not None:
+            record["mac"] = mac
+        found[device_id] = record
     return sorted(found.values(), key=lambda x: (x["alias"].casefold(), x["device_id"]))
 
 
-def list_owned_dl100_devices(username: str, password: str) -> list[dict[str, str]]:
+def list_owned_dlklap_devices(username: str, password: str) -> list[dict[str, str]]:
     """Authenticate owner and return the owned locks before any LAN handshake."""
     with _provision_stage("cloud_login"):
         token, _ = _cloud_login(username.strip(), password, str(uuid.uuid4()).upper())
     with _provision_stage("cloud_device"):
-        return _owned_dl100_list(token)
+        return _owned_dlklap_list(token)
 
 
 def _resolve_device_id(token: str, preferred_device_id: str | None) -> str:
@@ -217,10 +247,10 @@ def _resolve_device_id(token: str, preferred_device_id: str | None) -> str:
             ipaddress.ip_address(preferred_device_id)
         except ValueError:
             return preferred_device_id
-    found = _owned_dl100_list(token)
+    found = _owned_dlklap_list(token)
     if len(found) != 1:
-        raise DL100ProvisioningError(
-            "Multiple or no DL100 locks found; select the correct lock from "
+        raise DLKLAPProvisioningError(
+            "Multiple or no supported Tapo locks found; select the correct lock from "
             "the owner-account list before starting a session",
             stage="cloud_device",
         )
@@ -237,16 +267,16 @@ def _parse_control_key_response(raw: bytes) -> str:
     try:
         payload = json.loads(raw)
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             "control-key response was not valid JSON", stage="control_key"
         ) from exc
     if not isinstance(payload, dict):
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             "control-key response was not an object", stage="control_key"
         )
     item = payload.get("result") or payload.get("data") or payload
     if not isinstance(item, dict):
-        raise DL100ProvisioningError(
+        raise DLKLAPProvisioningError(
             "control-key response contained no result", stage="control_key"
         )
     key = item.get("controlKey") or item.get("control_key")
@@ -264,14 +294,14 @@ def _parse_control_key_response(raw: bytes) -> str:
     except (TypeError, ValueError):
         code_int = None
     if code_int == 15033:
-        raise DL100ProvisioningError(
-            "DL100 control-key rejected (15033): owner mismatch or superseded "
+        raise DLKLAPProvisioningError(
+            "DLKLAP control-key rejected (15033): owner mismatch or superseded "
             "handshake challenge",
             stage="control_key",
             code=15033,
         )
-    raise DL100ProvisioningError(
-        f"DL100 control-key not issued (error code {code_int if code_int is not None else 'unavailable'})",
+    raise DLKLAPProvisioningError(
+        f"DLKLAP control-key not issued (error code {code_int if code_int is not None else 'unavailable'})",
         stage="control_key",
         code=code_int,
     )
@@ -315,10 +345,10 @@ def establish_session(
             timeout=timeout,
         )
         if status != 200:
-            raise DL100ProvisioningError(f"DL100 handshake0 returned HTTP {status}")
+            raise DLKLAPProvisioningError(f"DLKLAP handshake0 returned HTTP {status}")
         secret = hs0_raw.decode("utf-8", errors="strict").strip()
         if not secret:
-            raise DL100ProvisioningError("DL100 handshake0 returned no challenge")
+            raise DLKLAPProvisioningError("DLKLAP handshake0 returned no challenge")
 
     # Cloud control key. TP-Link uses a private CA on this endpoint.
     ck_body = json.dumps(
@@ -347,7 +377,7 @@ def establish_session(
             verify_tls=False,
         )
         if status != 200:
-            raise DL100ProvisioningError(f"control-key endpoint returned HTTP {status}")
+            raise DLKLAPProvisioningError(f"control-key endpoint returned HTTP {status}")
         control_key = _parse_control_key_response(ck_raw)
 
     # Handshake 1
@@ -365,9 +395,9 @@ def establish_session(
             timeout=timeout,
         )
         if status != 200:
-            raise DL100ProvisioningError(f"DL100 handshake1 returned HTTP {status}")
+            raise DLKLAPProvisioningError(f"DLKLAP handshake1 returned HTTP {status}")
         if len(hs1_raw) < 48:
-            raise DL100ProvisioningError("DL100 handshake1 response was too short")
+            raise DLKLAPProvisioningError("DLKLAP handshake1 response was too short")
 
         set_cookie = hs1_headers.get("set-cookie", "")
         cookie = next(
@@ -379,12 +409,12 @@ def establish_session(
             None,
         )
         if not cookie:
-            raise DL100ProvisioningError("DL100 handshake1 returned no TP_SESSIONID")
+            raise DLKLAPProvisioningError("DLKLAP handshake1 returned no TP_SESSIONID")
 
         remote_seed = hs1_raw[:16]
         server_proof = hs1_raw[16:48]
         if _sha256(local_seed, remote_seed, lmk) != server_proof:
-            raise DL100ProvisioningError("DL100 handshake1 server proof mismatch")
+            raise DLKLAPProvisioningError("DLKLAP handshake1 server proof mismatch")
 
     # Handshake 2
     with _provision_stage("handshake2"):
@@ -397,7 +427,7 @@ def establish_session(
             timeout=timeout,
         )
         if status != 200:
-            raise DL100ProvisioningError(f"DL100 handshake2 returned HTTP {status}")
+            raise DLKLAPProvisioningError(f"DLKLAP handshake2 returned HTTP {status}")
 
     iv_full = _sha256(b"iv", local_seed, remote_seed, lmk)
     seq = int.from_bytes(iv_full[28:32], "big") & 0x7FFFFFFF

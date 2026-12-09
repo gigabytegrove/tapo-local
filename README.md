@@ -18,13 +18,11 @@
 </p>
 <p align="center">
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=gigabytegrove&repository=tapo-local&category=integration"><img alt="Add repository to HACS" src="https://my.home-assistant.io/badges/hacs_repository.svg"></a>
-  <a href="https://github.com/gigabytegrove/tapo-local/actions/workflows/validate.yml?query=branch%3Amain"><img alt="Main branch validation" src="https://github.com/gigabytegrove/tapo-local/actions/workflows/validate.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/gigabytegrove/tapo-local/actions/workflows/repository-health.yml?query=branch%3Amain"><img alt="Main branch repository health" src="https://github.com/gigabytegrove/tapo-local/actions/workflows/repository-health.yml/badge.svg?branch=main"></a>
 </p>
 
 **Useful links:** [Install](#install-with-hacs) · [Find a device's IP](docs/FIND_DEVICE_IP.md) · [Supported devices](SUPPORTED_DEVICES.md) · [Recent release notes](CHANGELOG.md) · [Report a problem](https://github.com/gigabytegrove/tapo-local/issues) · [Help and support](SUPPORT.md) · [Source code](https://github.com/gigabytegrove/tapo-local) · [Support development](https://paypal.me/gigabytegrove)
 
-> **Before you begin:** Tapo Local is a community-made Home Assistant integration, not an official TP-Link product. It supports specific device types, not every device sold under the Kasa or Tapo names. Most controls work directly on your network; the **Tapo DL100 smart lock needs your Tapo owner's account for initial setup and to renew an expired encrypted session**. See [DL100 information](#tapo-dl100-smart-locks) before adding a lock.
+> **Before you begin:** Tapo Local is a community-made Home Assistant integration, not an official TP-Link product. It supports specific device types, not every device sold under the Kasa or Tapo names. Most controls work directly on your network; the **supported DL-series locks need your Tapo owner's account for initial setup and to renew an expired encrypted session**. See [smart-lock information](#tapo-dl100-smart-locks) before adding a lock.
 
 ## What can I use it for?
 
@@ -52,7 +50,7 @@ You can also use the [Add to HACS badge](https://my.home-assistant.io/redirect/h
 
 1. Open the [latest public release](https://github.com/gigabytegrove/tapo-local/releases/latest) on GitHub and download its **Source code (zip)**.
 2. Unzip it on your computer.
-3. Copy the **entire** `custom_components/tapo_local` folder into your Home Assistant configuration folder. The final location inside Home Assistant must be `/config/custom_components/tapo_local/`, containing `manifest.json` and the other integration files.
+3. Copy the **entire** `custom_components/tapo_local` folder into your Home Assistant configuration folder. For a manual upgrade, stop Home Assistant, back up the existing code folder outside `custom_components`, and replace that folder rather than merging files into it. Leave the configuration, `.storage` and other integration directories untouched. The final location inside Home Assistant must be `/config/custom_components/tapo_local/`, containing `manifest.json` and the other integration files.
 4. Restart Home Assistant.
 5. Follow steps 7–9 above to add a device.
 
@@ -60,7 +58,7 @@ If you use Home Assistant Container, copy the folder into the host directory mou
 
 ### Python dependency: no manual installation needed
 
-Home Assistant installs Tapo Local's required `python-kasa>=0.11.0.1,<0.13.0` dependency automatically from the integration manifest. **Do not run `pip install` inside a normal Home Assistant installation.** For a separate developer Python environment, see [Contributing](CONTRIBUTING.md).
+Home Assistant installs Tapo Local's required `python-kasa>=0.11.0.1,<0.14.0` dependency automatically from the integration manifest. **Do not run `pip install` inside a normal Home Assistant installation.** For a separate developer Python environment, see [Contributing](CONTRIBUTING.md).
 
 ## Find devices automatically
 
@@ -82,20 +80,24 @@ Once you know the address, return to **Add integration → Tapo Local**. Enter i
 
 This is often easier than scanning a separate VLAN. Home Assistant still needs permission to reach that device over your network. Never guess an IP address or delete a working entry just to find it.
 
-## Tapo DL100 smart locks
+<a id="tapo-dl100-smart-locks"></a>
 
-The DL100 is different from a normal Kasa switch.
+## Tapo DL-series smart locks
+
+DL100, DL105, DL110 and DL130 share the native DLKLAP backend rather than the normal Kasa switch backend. The authorization and session setup below apply to all four models; DL105 and DL110 also require lock-state calibration before normal control.
 
 - **During setup:** Tapo Local asks for the original **owner's** Tapo account credentials. It briefly contacts TP-Link to create an encrypted connection to the lock. A shared account may not have permission to authorize that connection.
 - **During normal use:** Home Assistant reads the lock and sends lock/unlock commands over your local network.
 - **If the encrypted session expires:** Home Assistant may use the owner's saved credentials to contact TP-Link again and renew it automatically. The credentials and session material are stored privately by Home Assistant.
-- **If you have two or more DL100s:** Tapo Local checks the locks registered to the owner account. When it cannot match the new lock by its identity, it asks you to select the correct lock by its name and the end of its device ID. **Do not choose a different lock just to get past setup.**
-- **If a DL100 is already working:** Do not delete or add it again. Leave that entry in place.
+- **If you have multiple supported locks:** Tapo Local checks the locks registered to the owner account. When it cannot match the new lock by its identity, it asks you to select the correct lock by its name and the end of its device ID. **Do not choose a different lock just to get past setup.**
+- **If a lock is already working:** Do not delete or add it again. Leave that entry in place.
 - **If you cannot find the lock's IP address:** Use the [device IP lookup guide](docs/FIND_DEVICE_IP.md). The Wi-Fi MAC address (when available) is the one to match against your router—not a Bluetooth address or setup code.
 
-A working DL100 still depends on TP-Link's authorization service whenever a **new** encrypted session is needed. We do not claim that session creation works without the cloud, or that every firmware/version has been tested on real hardware.
+A working DLKLAP lock still depends on TP-Link's authorization service whenever a **new** encrypted session is needed. We do not claim that session creation works without the cloud, or that every firmware/version has been tested on real hardware.
 
-### Fix DL100 setup errors
+<a id="fix-dl100-setup-errors"></a>
+
+### Fix DL-series setup errors
 
 | What Home Assistant says | What to try |
 |---|---|
@@ -116,7 +118,7 @@ If your router changes a device's IP address, you do **not** have to remove it f
 3. Enter the new IP address and submit.
 4. Tapo Local checks the device's identity before saving the change. If the device cannot be verified, the old address stays in place.
 
-This is also the right way to move an existing DL100 to a new address. Your existing entities and automations should keep their identities because you are editing the same entry, not starting over.
+This is also the right way to move an existing supported lock to a new address. Your existing entities and automations should keep their identities because you are editing the same entry, not starting over.
 
 ### Why are there several sections on the integration page?
 
@@ -128,7 +130,7 @@ Home Assistant shows **one entry for each device** because that is how Tapo Loca
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Tapo Local** to check the integration version and your existing entries.
 
-Keep your working configuration entries. If you installed manually, replace only the `custom_components/tapo_local` code with the files from the latest release, then restart Home Assistant. Make a Home Assistant backup before changing integrations, particularly when you have a working smart-lock session.
+Keep your working configuration entries. HACS updates replace the integration code; restart Home Assistant after updating. For manual upgrades, back up Home Assistant, stop it, move the existing `custom_components/tapo_local` code directory outside `custom_components`, install the complete new code directory, then start Home Assistant. Do not merge the old and new files or modify `.storage`. Version 0.8.0 renames the shared lock modules to `dlklap_backend.py` and `dlklap_auth.py` without changing saved session keys, entry IDs or entity IDs.
 
 ## Supported device types
 
@@ -139,8 +141,11 @@ Keep your working configuration entries. If you installed manually, replace only
 | Supported fan controls | Fan controls |
 | Supported hubs and child sensors | Motion, contact, leak, temperature, humidity and battery information |
 | Tapo DL100 | Lock control, lock status and battery information |
+| Tapo DL130 | Lock control, lock status and battery information (shared DLKLAP backend) |
+| Tapo DL110 | Calibrated local lock control, state and battery; community verified on DLKLAP firmware |
+| Tapo DL105 | Calibrated local lock integration; hardware confirmation pending |
 
-The currently documented hands-on test models are **KS200, KS200M, and DL100**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
+The currently documented hands-on test models are **KS200, KS200M, DL100, DL130 and DL110**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
 
 **Not currently offered as first-class platforms:** cameras, video doorbells, robot vacuums, thermostat/climate control, and live button-press events from S200B/S200D.
 
@@ -149,7 +154,7 @@ The currently documented hands-on test models are **KS200, KS200M, and DL100**. 
 - Normal device status and control commands travel directly between Home Assistant and your devices.
 - Local discovery does not send your login details to scanned devices.
 - Supported modern SMART devices authenticate locally; their reusable password-derived protocol data is stored privately, not the plaintext password.
-- **DL100 exception:** the owner's credentials are retained privately because that lock needs TP-Link cloud access when a new encrypted session must be authorized.
+- **DL-series exception:** the owner's credentials are retained privately because supported DLKLAP locks need TP-Link cloud access when a new encrypted session must be authorized.
 - Tapo Local does not use a cloud-control fallback for normal device commands.
 - Use your router/firewall to permit Home Assistant to reach only the device networks and local ports it needs.
 
@@ -163,10 +168,22 @@ For maintainers: the original Home Assistant integration domain is `tapo_local`,
 
 Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for the correct channels.
 
+## DL105 and DL110 lock support
+
+Normal lock control is available after calibration. Corrected beta.3 DL110 control and battery reporting were confirmed by community testers. DL105 physical confirmation is pending. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
+## Lock access records
+
+DL100, DL105, DL110 and DL130 automatically attempt signed local access-record reads. Recognized responses expose available access methods, user labels, timestamps, recent history and access events. The candidate protocol still needs hardware confirmation. Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
+
+## Experimental automatic lock address recovery
+
+DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP recovery in Configure. This feature is experimental and disabled by default. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md).
+
 ## Development and releases
 
 - **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
-- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after validation.
+- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after local validation. GitHub Actions are not used; releases are published manually by the maintainer.
 - Public version numbers come from `custom_components/tapo_local/manifest.json`. A documentation-only edit on `dev` does not change that version or create a new release.
 - Read the [changelog](CHANGELOG.md) for what changed, and use [GitHub Releases](https://github.com/gigabytegrove/tapo-local/releases) for public versions. Development commits are not advertised as installed releases.
 
@@ -177,3 +194,10 @@ This is an open-source project maintained by **Gigabyte Grove**. The original pr
 Tapo Local is licensed under [Apache License 2.0](LICENSE). It uses separately licensed third-party packages described in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 If Tapo Local is useful to you, [support Gigabyte Grove on PayPal](https://paypal.me/gigabytegrove). Donations are optional and are not required to install or use it.
+
+
+### DL105 and DL110 lock control
+
+After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Corrected beta.3 DL110 core operation has community hardware confirmation; report remaining compatibility and recovery results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
+See [the qualification guide](docs/DL110_EXPERIMENTAL.md).

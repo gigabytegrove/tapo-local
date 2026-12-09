@@ -7,13 +7,14 @@ import re
 import sys
 from pathlib import Path
 
-HEADING = re.compile(r"^## ([0-9]+\.[0-9]+\.[0-9]+)\s*$", re.MULTILINE)
+VERSION_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)(?:\.[0-9]+)?)?"
+HEADING = re.compile(rf"^## ({VERSION_PATTERN})\s*$", re.MULTILINE)
 
 
 def render_release_notes(version: str, changelog: str) -> str:
     """Return Markdown for one exact version or raise a helpful error."""
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Version must use X.Y.Z format")
+    if not re.fullmatch(VERSION_PATTERN, version):
+        raise ValueError("Version must use X.Y.Z or X.Y.Z-alpha/beta/rc format")
     versions = list(HEADING.finditer(changelog))
     matches = [item for item in versions if item.group(1) == version]
     if len(matches) != 1:

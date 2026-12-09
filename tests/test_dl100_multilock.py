@@ -7,6 +7,7 @@ import asyncio
 from functools import partial
 from pathlib import Path
 import types
+import runpy
 import unittest
 
 PATH = Path(__file__).resolve().parents[1] / "custom_components/tapo_local/config_flow.py"
@@ -38,7 +39,7 @@ class ProvisioningError(Exception):
 
 
 class FakeDL100:
-    def __init__(self, host, *, session_state):
+    def __init__(self, host, *, session_state, model=None):
         self.host = host
 
     async def get_state(self):
@@ -66,6 +67,17 @@ def load_methods():
     assert len(klass.body) == 2
     ns = {
         "Any": object, "ConfigFlowResult": dict,
+
+        "match_owner_lock": __import__(
+            "custom_components.tapo_local.lock_identity",
+            fromlist=["match_owner_lock"],
+        ).match_owner_lock,
+        "extract_mac": __import__(
+            "custom_components.tapo_local.lock_identity",
+            fromlist=["extract_mac"],
+        ).extract_mac,
+        "lock_base_model": runpy.run_path(str(PATH.parent / "const.py"))["lock_base_model"],
+        "is_experimental_lock_model": runpy.run_path(str(PATH.parent / "const.py"))["is_experimental_lock_model"],
         "CONF_HOST": HOST, "CONF_USERNAME": USERNAME,
         "CONF_PASSWORD": PASSWORD, "CONF_DL100_DEVICE_ID": DEVICE_ID,
         "CONF_CLOUD_USERNAME": "cloud_username",
@@ -115,18 +127,18 @@ class DL100MultiLockFlowTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.provisioned = []
         self.auth_module = types.SimpleNamespace(
-            DL100ProvisioningError=ProvisioningError,
-            list_owned_dl100_devices=lambda username, password: self.cloud_devices,
+            DLKLAPProvisioningError=ProvisioningError,
+            list_owned_dlklap_devices=lambda username, password: self.cloud_devices,
             establish_session=self.provision,
         )
         self.backend_module = types.SimpleNamespace(
-            DL100LocalDevice=FakeDL100,
-            DL100LocalError=Exception,
+            DLKLAPLocalDevice=FakeDL100,
+            DLKLAPLocalError=Exception,
         )
         async def importer(hass, path):
-            if path.endswith("dl100_auth"):
+            if path.endswith("dlklap_auth"):
                 return self.auth_module
-            if path.endswith("dl100_backend"):
+            if path.endswith("dlklap_backend"):
                 return self.backend_module
             raise AssertionError(path)
         async def executor(func, *args):
@@ -216,6 +228,31 @@ class DL100MultiLockFlowTests(unittest.IsolatedAsyncioTestCase):
             set(result["data_schema"]["dl100_cloud_device"]),
             {"garage-cloud", "side-cloud"},
         )
+        self.assertEqual(self.provisioned, [])
+
+    async def test_dl110_picker_excludes_verified_models(self):
+        self.entries.clear()
+        self.flow._pending_dl100["model"] = "DL110(US)"
+        self.cloud_devices = [
+            {"device_id": "dl100", "alias": "Garage", "model": "DL100"},
+            {"device_id": "dl130", "alias": "Side", "model": "DL130"},
+            {"device_id": "dl110", "alias": "Entry", "model": "DL110(US)"},
+        ]
+        result = await self.credentials()
+        self.assertEqual(result["step_id"], "dl100_credentials")
+        self.assertEqual(
+            result["errors"]["base"],
+            "experimental_identity_unverified",
+        )
+        self.assertEqual(self.provisioned, [])
+
+    async def test_verified_picker_excludes_dl110(self):
+        self.entries.clear()
+        self.cloud_devices.append(
+            {"device_id": "dl110", "alias": "Experimental", "model": "DL110"}
+        )
+        result = await self.credentials()
+        self.assertEqual(set(result["data_schema"]["dl100_cloud_device"]), {"garage-cloud", "side-cloud"})
         self.assertEqual(self.provisioned, [])
 
     async def test_no_unconfigured_locks_returns_safe_error(self):

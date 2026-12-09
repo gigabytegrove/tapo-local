@@ -9,6 +9,7 @@ import logging
 from functools import partial
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 import voluptuous as vol
 
@@ -30,6 +31,8 @@ from .const import (
     CONF_HTTP_PORT,
     CONF_LOGIN_VERSION,
     CONF_POLL_INTERVAL,
+    CONF_AUTO_RECOVERY,
+    CONF_RECOVERY_NETWORK,
     CONF_SESSION,
     CONF_TRANSPORT,
     DEFAULT_LOCK_POLL_INTERVAL,
@@ -46,10 +49,31 @@ from .const import (
     TRANSPORT_DLKLAP,
     TRANSPORT_SMART,
     TRANSPORT_XOR,
+    is_supported_lock_model,
+    is_experimental_lock_model,
+    is_experimental_dlklap_discovery,
+    SUPPORTED_LOCK_MODELS,
+    lock_base_model,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .discovery import async_targeted_tdp_discovery
 from .network_scan import async_scan_selected_networks, validate_discovery_target
+from .lock_recovery import validate_recovery_network
+from .lock_identity import (
+    CONF_LOCK_IDENTITY_MAC,
+    extract_mac,
+    match_owner_lock,
+    stable_id,
+)
+from .lock_calibration import (
+    CALIBRATION_POSITIONS,
+    CONF_LOCK_CALIBRATION,
+    CONF_EXPERIMENTAL_CONTROL,
+    CalibrationError,
+    async_capture_status,
+    build_calibration,
+    identity_binding,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -305,13 +329,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 and import_bundle.get("device_id")
             ):
                 _LOGGER.info(
-                    "Using saved DL100 local-session identity for %s; "
+                    "Using saved DLKLAP local-session identity for %s; "
                     "skipping python-kasa/XOR and TDP discovery",
                     host,
                 )
                 self._pending_dl100 = {
                     "host": host,
-                    "model": "DL100",
+                    "model": str(import_bundle.get("model") or "DL100"),
                     "device_type": "SMART.TAPOLOCK",
                     "device_id": import_bundle["device_id"],
                 }
@@ -356,12 +380,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     ):
                         _LOGGER.info(
-                            "DL100 saved-session metadata matches the supplied "
+                            "DLKLAP saved-session metadata matches the supplied "
                             "host; verifying the encrypted LAN session directly"
                         )
                         self._pending_dl100 = {
                             "host": host,
-                            "model": "DL100",
+                            "model": str(import_bundle.get("model") or "DL100"),
                             "device_type": "SMART.TAPOLOCK",
                             "device_id": import_bundle["device_id"],
                         }
@@ -379,8 +403,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             or ""
                         )
                         if (
-                            model.split("(", 1)[0].strip() == "DL100"
+                            is_supported_lock_model(model)
                             and dtype == "SMART.TAPOLOCK"
+                            and (
+                                not is_experimental_lock_model(model)
+                                or is_experimental_dlklap_discovery(discovery)
+                            )
                         ):
                             # A stable local ID can match an existing lock
                             # even after DHCP address changes. Never renew it
@@ -395,6 +423,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 "model": model or "DL100",
                                 "device_type": dtype,
                                 "device_id": device_id,
+                                "identity_mac": extract_mac(discovery),
                             }
                             return await self.async_step_dl100_credentials()
 
@@ -656,10 +685,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
 
             auth_module = await async_import_module(
-                self.hass, f"{__package__}.dl100_auth"
+                self.hass, f"{__package__}.dlklap_auth"
             )
             establish_session = auth_module.establish_session
-            DL100ProvisioningError = auth_module.DL100ProvisioningError
+            DLKLAPProvisioningError = auth_module.DLKLAPProvisioningError
             selected_device_id = str(
                 user_input.get("_selected_cloud_device") or ""
             ).strip()
@@ -671,13 +700,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._dl100_owner_candidates = {}
                 try:
                     cloud_devices = await self.hass.async_add_executor_job(
-                        auth_module.list_owned_dl100_devices,
+                        auth_module.list_owned_dlklap_devices,
                         str(user_input[CONF_USERNAME]),
                         str(user_input[CONF_PASSWORD]),
                     )
-                except DL100ProvisioningError as exc:
+                except DLKLAPProvisioningError as exc:
                     _LOGGER.warning(
-                        "DL100 owner device selection failed for %s: %s",
+                        "DLKLAP owner device selection failed for %s: %s",
                         pending_host, exc
                     )
                     errors["base"] = (
@@ -687,7 +716,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                 except Exception:
                     _LOGGER.exception(
-                        "Unexpected DL100 owner device lookup failure for %s",
+                        "Unexpected DLKLAP owner device lookup failure for %s",
                         pending_host
                     )
                     errors["base"] = "unknown"
@@ -707,9 +736,44 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                         for item in cloud_devices
                         if item["device_id"] not in registered
+                        and is_experimental_lock_model(item.get("model"))
+                        == is_experimental_lock_model(self._pending_dl100.get("model"))
+                        and (
+                            not is_experimental_lock_model(
+                                self._pending_dl100.get("model")
+                            )
+                            or lock_base_model(item.get("model"))
+                            == lock_base_model(
+                                self._pending_dl100.get("model")
+                            )
+                        )
                     }
+                    if is_experimental_lock_model(self._pending_dl100.get("model")):
+                        matched = match_owner_lock(
+                            cloud_devices,
+                            model=self._pending_dl100["model"],
+                            local_id=pending_id,
+                            local_mac=self._pending_dl100.get("identity_mac"),
+                        )
+
+                        if matched is None:
+                            choices = {}
+                            errors["base"] = "experimental_identity_unverified"
+                        else:
+                            matched_id = matched["device_id"]
+
+                            if matched_id not in choices:
+                                return self.async_abort(reason="already_configured")
+
+                            choices = {matched_id: choices[matched_id]}
+                            pending_id = matched_id
+                            self._pending_dl100["identity_mac"] = (
+                                extract_mac(matched)
+                                or self._pending_dl100.get("identity_mac")
+                            )
+
                     if not choices:
-                        errors["base"] = "dl100_no_unconfigured_locks"
+                        errors.setdefault("base", "dl100_no_unconfigured_locks")
                     else:
                         self._dl100_owner_credentials = {
                             CONF_USERNAME: str(user_input[CONF_USERNAME]).strip(),
@@ -756,9 +820,9 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             device_id=selected_device_id,
                         )
                     )
-                except DL100ProvisioningError as exc:
+                except DLKLAPProvisioningError as exc:
                     _LOGGER.warning(
-                        "DL100 automatic session provisioning failed for %s: %s",
+                        "DLKLAP automatic session provisioning failed for %s: %s",
                         self._pending_dl100["host"],
                         exc,
                     )
@@ -776,27 +840,28 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     }.get(getattr(exc, "stage", None), "dl100_auth_failed")
                 except Exception:
                     _LOGGER.exception(
-                        "Unexpected DL100 automatic session provisioning failure for %s",
+                        "Unexpected DLKLAP automatic session provisioning failure for %s",
                         self._pending_dl100["host"],
                     )
                     errors["base"] = "unknown"
                 else:
                     session_state = provisioned["session"]
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
-                    DL100LocalDevice = dl100_module.DL100LocalDevice
-                    DL100LocalError = dl100_module.DL100LocalError
+                    DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+                    DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
-                    device = DL100LocalDevice(
+                    device = DLKLAPLocalDevice(
                         self._pending_dl100["host"],
                         session_state=session_state,
+                        model=self._pending_dl100.get("model"),
                     )
                     try:
                         state = await device.get_state()
-                    except DL100LocalError as exc:
+                    except DLKLAPLocalError as exc:
                         _LOGGER.warning(
-                            "Fresh DL100 session verification failed for %s: %s",
+                            "Fresh DLKLAP session verification failed for %s: %s",
                             self._pending_dl100["host"],
                             exc,
                         )
@@ -826,9 +891,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             _remove_session_import, legacy_import
                         )
 
-                        return self.async_create_entry(
-                            title=title,
-                            data={
+                        entry_data = {
                                 CONF_HOST: self._pending_dl100["host"],
                                 "model": self._pending_dl100["model"],
                                 "device_type": self._pending_dl100["device_type"],
@@ -838,13 +901,120 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 CONF_CLOUD_PASSWORD: user_input[CONF_PASSWORD],
                                 CONF_TERMINAL_UUID: provisioned["terminal_uuid"],
                                 CONF_DL100_DEVICE_ID: provisioned["device_id"],
-                            },
+                        }
+
+                        if is_experimental_lock_model(entry_data["model"]):
+                            if stable_id(provisioned["device_id"]) != stable_id(selected_device_id):
+                                return self.async_abort(
+                                    reason="experimental_identity_unverified"
+                                )
+
+                            identity_mac = self._pending_dl100.get("identity_mac")
+
+                            if identity_mac:
+                                entry_data[CONF_LOCK_IDENTITY_MAC] = identity_mac
+
+                            device.configure_experimental_identity(
+                                expected_id=unique_id,
+                                expected_mac=identity_mac,
+                            )
+
+                            provisional_entry = SimpleNamespace(
+                                unique_id=unique_id,
+                                data=entry_data,
+                                options={},
+                                runtime_data=SimpleNamespace(device=device),
+                            )
+
+                            self._initial_lock_entry = provisional_entry
+                            self._initial_lock_title = title
+                            self._initial_lock_samples = []
+
+                            return await self.async_step_initial_lock_calibration()
+
+                        return self.async_create_entry(
+                            title=title,
+                            data=entry_data,
                         )
 
         return self.async_show_form(
             step_id="dl100_credentials",
             data_schema=DL100_CREDENTIALS_SCHEMA,
             errors=errors,
+        )
+
+
+    async def async_step_initial_lock_calibration(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Offer read-only calibration during experimental onboarding."""
+
+        entry = getattr(self, "_initial_lock_entry", None)
+        samples = getattr(self, "_initial_lock_samples", None)
+
+        if entry is None or samples is None:
+            return self.async_abort(reason="experimental_identity_unverified")
+
+        binding = identity_binding(entry)
+        errors: dict[str, str] = {}
+        action = user_input.get("action") if user_input else None
+
+        if action == "skip":
+            entry.data[CONF_SESSION] = (
+                entry.runtime_data.device.export_session()
+            )
+
+            return self.async_create_entry(
+                title=self._initial_lock_title,
+                data=entry.data,
+            )
+
+        if action == "capture":
+            try:
+                if binding is None:
+                    raise CalibrationError("Identity unavailable")
+
+                code = await async_capture_status(entry, binding)
+                candidate = [*samples, code]
+
+                if len(candidate) == 2 and candidate[0] == candidate[1]:
+                    raise CalibrationError("Bolt did not change state")
+
+                if len(candidate) == 3:
+                    record = build_calibration(binding, candidate)
+
+                    entry.data[CONF_SESSION] = (
+                        entry.runtime_data.device.export_session()
+                    )
+
+                    return self.async_create_entry(
+                        title=self._initial_lock_title,
+                        data=entry.data,
+                        options={
+                            CONF_LOCK_CALIBRATION: record,
+                        },
+                    )
+
+                self._initial_lock_samples = candidate
+                samples = candidate
+
+            except CalibrationError:
+                errors["base"] = "calibration_read_failed"
+
+        return self.async_show_form(
+            step_id="initial_lock_calibration",
+            data_schema=vol.Schema({
+                vol.Required("action"): vol.In({
+                    "capture": "Confirm physical position and read status",
+                    "skip": "Skip calibration and remain read-only",
+                }),
+            }),
+            errors=errors,
+            description_placeholders={
+                "step": str(len(samples) + 1),
+                "position": CALIBRATION_POSITIONS[len(samples)],
+            },
         )
 
     async def async_step_dl100_choose(
@@ -900,11 +1070,11 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         import_path = self.hass.config.path(DL100_SESSION_IMPORT)
         errors: dict[str, str] = {}
 
-        dl100_module = await async_import_module(
-            self.hass, f"{__package__}.dl100_backend"
+        dlklap_module = await async_import_module(
+            self.hass, f"{__package__}.dlklap_backend"
         )
-        DL100LocalDevice = dl100_module.DL100LocalDevice
-        DL100LocalError = dl100_module.DL100LocalError
+        DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+        DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
         # Prefer the explicit one-time import when present. If it is absent,
         # recover any orphaned private session stores left by an earlier Tapo
@@ -957,17 +1127,18 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         import_bundle,
                     )
 
-            device = DL100LocalDevice(
+            device = DLKLAPLocalDevice(
                 self._pending_dl100["host"],
                 session_state=candidate["session"],
                 session_saver=_save_candidate_session,
+                model=self._pending_dl100.get("model"),
             )
             try:
                 state = await device.get_state()
-            except DL100LocalError as exc:
+            except DLKLAPLocalError as exc:
                 last_error = exc
                 _LOGGER.debug(
-                    "DL100 saved-session candidate %s did not verify for %s: %s",
+                    "DLKLAP saved-session candidate %s did not verify for %s: %s",
                     candidate["path"],
                     self._pending_dl100["host"],
                     exc,
@@ -976,13 +1147,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except Exception as exc:
                 last_error = exc
                 _LOGGER.exception(
-                    "Unexpected DL100 local-session verification failure for %s",
+                    "Unexpected DLKLAP local-session verification failure for %s",
                     self._pending_dl100["host"],
                 )
                 continue
 
             _LOGGER.info(
-                "DL100 local-session verification succeeded for %s using %s",
+                "DLKLAP local-session verification succeeded for %s using %s",
                 self._pending_dl100["host"],
                 candidate["source"],
             )
@@ -1022,7 +1193,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if candidates and not errors:
             _LOGGER.warning(
-                "Saved DL100 local sessions did not verify at %s; "
+                "Saved DLKLAP local sessions did not verify at %s; "
                 "offering a fresh owner-authorized session",
                 self._pending_dl100["host"],
             )
@@ -1067,7 +1238,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_TERMINAL_UUID
             )
             auth_module = await async_import_module(
-                self.hass, f"{__package__}.dl100_auth"
+                self.hass, f"{__package__}.dlklap_auth"
             )
             try:
                 provisioned = await self.hass.async_add_executor_job(
@@ -1080,30 +1251,32 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         device_id=str(entry.unique_id),
                     )
                 )
-            except auth_module.DL100ProvisioningError:
+            except auth_module.DLKLAPProvisioningError:
                 _LOGGER.warning(
-                    "DL100 session renewal failed at %s; existing address retained",
+                    "DLKLAP session renewal failed at %s; existing address retained",
                     host,
                 )
                 errors["base"] = "dl100_auth_failed"
             except Exception:
-                _LOGGER.exception("Unexpected DL100 renewal failure at %s", host)
+                _LOGGER.exception("Unexpected DLKLAP renewal failure at %s", host)
                 errors["base"] = "unknown"
             else:
                 if str(provisioned.get("device_id") or "") != str(entry.unique_id):
                     errors["base"] = "wrong_device"
                 else:
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
                     try:
-                        device = dl100_module.DL100LocalDevice(
-                            host, session_state=provisioned["session"]
+                        device = dlklap_module.DLKLAPLocalDevice(
+                            host,
+                            session_state=provisioned["session"],
+                            model=entry.data.get("model"),
                         )
                         state = await device.get_state()
-                    except dl100_module.DL100ConnectionError:
+                    except dlklap_module.DLKLAPConnectionError:
                         errors["base"] = "cannot_connect"
-                    except dl100_module.DL100LocalError:
+                    except dlklap_module.DLKLAPLocalError:
                         errors["base"] = "dl100_auth_failed"
                     except Exception:
                         _LOGGER.exception(
@@ -1137,7 +1310,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 await store.async_save(private_data)
                             except Exception:
                                 _LOGGER.exception(
-                                    "Could not persist verified DL100 renewal at %s",
+                                    "Could not persist verified DLKLAP renewal at %s",
                                     host,
                                 )
                                 errors["base"] = "unknown"
@@ -1193,29 +1366,31 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 needs_refresh = not isinstance(session, dict)
 
                 if not needs_refresh:
-                    dl100_module = await async_import_module(
-                        self.hass, f"{__package__}.dl100_backend"
+                    dlklap_module = await async_import_module(
+                        self.hass, f"{__package__}.dlklap_backend"
                     )
-                    DL100LocalDevice = dl100_module.DL100LocalDevice
-                    DL100ConnectionError = dl100_module.DL100ConnectionError
-                    DL100SessionError = dl100_module.DL100SessionError
-                    DL100LocalError = dl100_module.DL100LocalError
+                    DLKLAPLocalDevice = dlklap_module.DLKLAPLocalDevice
+                    DLKLAPConnectionError = dlklap_module.DLKLAPConnectionError
+                    DLKLAPSessionError = dlklap_module.DLKLAPSessionError
+                    DLKLAPLocalError = dlklap_module.DLKLAPLocalError
 
                     try:
-                        device = DL100LocalDevice(host, session_state=session)
+                        device = DLKLAPLocalDevice(
+                            host, session_state=session, model=entry.data.get("model")
+                        )
                         state = await device.get_state()
-                    except DL100ConnectionError:
+                    except DLKLAPConnectionError:
                         errors["base"] = "cannot_connect"
-                    except DL100SessionError:
+                    except DLKLAPSessionError:
                         # Session cookies/sequence are allowed to expire. Use
                         # saved owner authorization rather than trapping the
                         # user on an unrecoverable cached session.
                         needs_refresh = True
-                    except DL100LocalError:
+                    except DLKLAPLocalError:
                         errors["base"] = "dl100_session_rejected"
                     except Exception:
                         _LOGGER.exception(
-                            "Unexpected DL100 address verification error for %s", host
+                            "Unexpected DLKLAP address verification error for %s", host
                         )
                         errors["base"] = "unknown"
                     else:
@@ -1236,7 +1411,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 await store.async_save(private_data)
                             except Exception:
                                 _LOGGER.exception(
-                                    "Unable to save DL100 session after address check"
+                                    "Unable to save DLKLAP session after address check"
                                 )
                                 errors["base"] = "unknown"
                             else:
@@ -1348,39 +1523,137 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return TPLinkLocalOptionsFlow()
 
 
-class TPLinkLocalOptionsFlow(config_entries.OptionsFlow):
-    """Options flow."""
+class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Options flow; Home Assistant reloads once after options changes."""
 
     async def async_step_init(
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Manage options."""
+        """Manage polling and bounded automatic lock address recovery."""
+        is_lock = self.config_entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
+        can_recover = is_lock and lock_base_model(
+            self.config_entry.data.get("model")
+        ) in SUPPORTED_LOCK_MODELS
+        can_calibrate = is_lock and is_experimental_lock_model(
+            self.config_entry.data.get("model")
+        )
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            user_input = dict(user_input)
+            calibrate = user_input.pop("calibrate_lock_status", False)
+            # Ignore and retire the legacy separate control switch.
+            user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
+            saved_options = dict(self.config_entry.options)
+            saved_options.pop(CONF_EXPERIMENTAL_CONTROL, None)
+            if calibrate:
+                binding = identity_binding(self.config_entry)
+                if not can_calibrate or binding is None:
+                    errors["base"] = "calibration_identity"
+                else:
+                    self._calibration_binding = binding
+                    self._calibration_samples = []
+                    self._calibration_options = {
+                        **saved_options, **user_input
+                    }
+                    return await self.async_step_calibrate_lock_status()
+            if can_recover:
+                try:
+                    user_input = {
+                        **user_input,
+                        CONF_RECOVERY_NETWORK: validate_recovery_network(
+                            user_input.get(CONF_RECOVERY_NETWORK, "")
+                        ),
+                    }
+                except ValueError:
+                    errors[CONF_RECOVERY_NETWORK] = "invalid_recovery_network"
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={**saved_options, **user_input}
+                )
 
-        default = (
-            DEFAULT_LOCK_POLL_INTERVAL
-            if self.config_entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
-            else DEFAULT_POLL_INTERVAL
-        )
-        current = int(
-            self.config_entry.options.get(
-                CONF_POLL_INTERVAL,
-                default,
-            )
-        )
+        values = user_input if user_input is not None else self.config_entry.options
+        default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
+        fields = {
+            vol.Required(
+                CONF_POLL_INTERVAL, default=int(values.get(CONF_POLL_INTERVAL, default))
+            ): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
+            ),
+        }
+        if can_calibrate:
+            fields[vol.Optional(
+                "calibrate_lock_status", default=False
+            )] = bool
 
-        schema = vol.Schema(
-            {
+        if can_recover:
+            fields.update({
                 vol.Required(
-                    CONF_POLL_INTERVAL,
-                    default=current,
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
-                ),
-            }
+                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, False))
+                ): bool,
+                vol.Optional(
+                    CONF_RECOVERY_NETWORK, default=str(values.get(CONF_RECOVERY_NETWORK, ""))
+                ): cv.string,
+            })
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema(fields), errors=errors
         )
 
-        return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_calibrate_lock_status(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Record physical bolt observations without commanding the lock."""
+
+        binding = getattr(self, "_calibration_binding", None)
+        samples = getattr(self, "_calibration_samples", None)
+
+        if binding is None or samples is None:
+            return await self.async_step_init()
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            if user_input.get("confirm") is not True:
+                errors["base"] = "calibration_confirmation"
+            else:
+                try:
+                    code = await async_capture_status(
+                        self.config_entry, binding
+                    )
+
+                    candidate = [*samples, code]
+
+                    if len(candidate) == 2 and candidate[0] == candidate[1]:
+                        raise CalibrationError("Bolt did not change state")
+
+                    if len(candidate) == 3:
+                        record = build_calibration(binding, candidate)
+
+                        return self.async_create_entry(
+                            title="",
+                            data={
+                                **self._calibration_options,
+                                CONF_LOCK_CALIBRATION: record,
+                            },
+                        )
+
+                    self._calibration_samples = candidate
+                    samples = candidate
+
+                except CalibrationError:
+                    errors["base"] = "calibration_read_failed"
+
+        return self.async_show_form(
+            step_id="calibrate_lock_status",
+            data_schema=vol.Schema({
+                vol.Required("confirm", default=False): bool,
+            }),
+            errors=errors,
+            description_placeholders={
+                "step": str(len(samples) + 1),
+                "position": CALIBRATION_POSITIONS[len(samples)],
+            },
+        )

@@ -18,16 +18,19 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     TRANSPORT_DLKLAP,
 )
-from .dl100_backend import DL100ConnectionError
+from .dlklap_backend import DLKLAPConnectionError
 from .errors import TPLinkLocalRuntimeError
+from .lock_recovery import LockAddressRecovery
+from .const import lock_base_model
+from .lock_access import LockAccessReader, MODELS
 
 _LOGGER = logging.getLogger(__name__)
 
-# The DL100 is a battery-powered Wi-Fi lock. A single missed LAN poll should not
+# DLKLAP locks are battery-powered Wi-Fi devices. A single missed LAN poll should not
 # immediately make every Home Assistant entity unavailable. Retain the last
 # known-good state for two consecutive transport failures, then mark the device
 # unavailable on the third miss. Protocol/session failures are never masked.
-DL100_CONNECTION_GRACE_POLLS = 2
+DLKLAP_CONNECTION_GRACE_POLLS = 2
 
 
 class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -47,6 +50,12 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.has_pir = False
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
+        self._address_recovery = LockAddressRecovery(hass, entry) if self.is_lock else None
+
+        self.lock_access_reader = (
+            LockAccessReader() if self.is_lock and lock_base_model(self.model) in MODELS else None
+        )
+        self.lock_access: dict[str, Any] = {}
 
         default_interval = (
             DEFAULT_LOCK_POLL_INTERVAL if self.is_lock else DEFAULT_POLL_INTERVAL
@@ -63,42 +72,50 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=poll_interval),
         )
 
+    @property
+    def lock_status_is_fresh(self) -> bool:
+        """Return whether the last lock poll actually succeeded."""
+        return (
+            self.is_lock
+            and self.last_update_success
+            and self._consecutive_connection_failures == 0
+        )
+
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = await self.device.get_state()
-        except DL100ConnectionError as exc:
-            if self.is_lock and self._last_good_data is not None:
-                self._consecutive_connection_failures += 1
-                if self._consecutive_connection_failures <= DL100_CONNECTION_GRACE_POLLS:
-                    _LOGGER.warning(
-                        "DL100 %s missed local poll %s/%s; retaining last-known "
-                        "state: %s",
-                        self.entry.title,
-                        self._consecutive_connection_failures,
-                        DL100_CONNECTION_GRACE_POLLS,
-                        exc,
-                    )
-                    return deepcopy(self._last_good_data)
-
-                _LOGGER.error(
-                    "DL100 %s local connection unavailable after %s consecutive "
-                    "poll failures: %s",
+        except DLKLAPConnectionError as exc:
+            if not self.is_lock:
+                raise UpdateFailed(str(exc)) from exc
+            self._consecutive_connection_failures += 1
+            if (
+                self._last_good_data is not None
+                and self._consecutive_connection_failures <= DLKLAP_CONNECTION_GRACE_POLLS
+            ):
+                _LOGGER.warning(
+                    "DLKLAP lock %s missed local poll %s/%s; retaining last-known state: %s",
                     self.entry.title,
                     self._consecutive_connection_failures,
+                    DLKLAP_CONNECTION_GRACE_POLLS,
                     exc,
                 )
-            else:
+                return deepcopy(self._last_good_data)
+
+            recovered = (
+                await self._address_recovery.try_recover(self.device)
+                if self._address_recovery is not None else None
+            )
+            if recovered is None:
                 _LOGGER.error(
-                    "DL100 %s local connection failed before a usable state was "
-                    "established: %s",
+                    "DLKLAP lock %s local connection unavailable; no verified new address",
                     self.entry.title,
-                    exc,
                 )
-            raise UpdateFailed(str(exc)) from exc
+                raise UpdateFailed(str(exc)) from exc
+            data = recovered
         except TPLinkLocalRuntimeError as exc:
             if self.is_lock:
                 _LOGGER.error(
-                    "DL100 %s protocol/session poll failed; device is being "
+                    "DLKLAP lock %s protocol/session poll failed; device is being "
                     "marked unavailable: %s",
                     self.entry.title,
                     exc,
@@ -107,7 +124,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if self.is_lock and self._consecutive_connection_failures:
             _LOGGER.info(
-                "DL100 %s local polling recovered after %s missed poll(s)",
+                "DLKLAP lock %s local polling recovered after %s missed poll(s)",
                 self.entry.title,
                 self._consecutive_connection_failures,
             )
@@ -123,5 +140,8 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.is_lock
             else bool(getattr(self.device, "has_pir", False))
         )
+        if self.lock_access_reader is not None:
+            self.lock_access = await self.lock_access_reader.async_update(self.device)
+            data = {**data, "lock_access": self.lock_access}
         self._last_good_data = deepcopy(data)
         return data

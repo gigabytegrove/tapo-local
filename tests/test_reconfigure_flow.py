@@ -164,7 +164,7 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
                 return testcase.kasa_result
 
         class FakeDL100:
-            def __init__(self, host, *, session_state):
+            def __init__(self, host, *, session_state, model=None):
                 self.session_state = dict(session_state)
                 testcase.probed.append(("dl100", host, dict(session_state)))
 
@@ -197,17 +197,17 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
                     TPLinkLocalAuthenticationError=FakeAuthError,
                     TPLinkLocalBackendError=FakeBackendError,
                 )
-            if module.endswith(".dl100_backend"):
+            if module.endswith(".dlklap_backend"):
                 return types.SimpleNamespace(
-                    DL100LocalDevice=FakeDL100,
-                    DL100ConnectionError=FakeDL100ConnectionError,
-                    DL100SessionError=FakeDL100SessionError,
-                    DL100LocalError=FakeDL100Error,
+                    DLKLAPLocalDevice=FakeDL100,
+                    DLKLAPConnectionError=FakeDL100ConnectionError,
+                    DLKLAPSessionError=FakeDL100SessionError,
+                    DLKLAPLocalError=FakeDL100Error,
                 )
-            if module.endswith(".dl100_auth"):
+            if module.endswith(".dlklap_auth"):
                 return types.SimpleNamespace(
                     establish_session=fake_establish_session,
-                    DL100ProvisioningError=FakeProvisionError,
+                    DLKLAPProvisioningError=FakeProvisionError,
                 )
             raise AssertionError(f"unexpected module import {module}")
 

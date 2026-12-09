@@ -11,7 +11,7 @@
         }
       },
       "dl100_session": {
-        "title": "Import DL100 local session",
+        "title": "Import Tapo lock local session",
         "description": "Legacy session import. If a previously saved encrypted LAN session cannot be verified, Tapo Local offers fresh owner-account authorization instead of requiring manual import."
       },
       "smart_credentials": {
@@ -23,8 +23,8 @@
         }
       },
       "dl100_credentials": {
-        "title": "DL100 session authorization required",
-        "description": "The Tapo DL100 does not provide a fully local method to create its DLKLAP session. Enter the TP-Link/Tapo owner account credentials once. Tapo Local uses them to create the required session and stores them privately in Home Assistant so you are not asked again. After setup, normal status, lock, and unlock actions are sent directly from Home Assistant to the lock over your local network. If the DL100 later invalidates its session, Home Assistant may briefly use the saved credentials to renew that session automatically in the background.",
+        "title": "Tapo lock session authorization required",
+        "description": "DLKLAP locks need your Tapo owner account to authorize an encrypted local session. Tapo Local stores credentials privately for automatic renewal if needed. Normal status, lock and unlock commands run over your local network. DL105 and DL110 enable normal control after calibration.",
         "data": {
           "username": "TP-Link/Tapo owner account email",
           "password": "TP-Link/Tapo owner account password"
@@ -32,14 +32,14 @@
       },
       "reconfigure": {
         "title": "Change device IP address",
-        "description": "Enter the new device IP address or hostname. Tapo Local checks the same device identity and keeps the existing entry and entities. If a DL100 rejects its saved session, the integration will try to renew it using previously authorized owner credentials; renewal may briefly contact TP-Link services.",
+        "description": "Enter the new device IP address or hostname. Tapo Local checks the same device identity and keeps the existing entry and entities. If a supported Tapo lock rejects its saved session, the integration will try to renew it using previously authorized owner credentials; renewal may briefly contact TP-Link services.",
         "data": {
           "host": "New IP address or hostname"
         }
       },
       "reconfigure_dl100_credentials": {
-        "title": "Reauthorize DL100 at the new address",
-        "description": "The DL100 saved LAN session was rejected or is missing. Enter the TP-Link/Tapo owner credentials authorized for this lock to obtain a fresh encrypted LAN session. Account verification may briefly use TP-Link services. The current IP and existing saved session remain unchanged if authorization or local verification fails.",
+        "title": "Reauthorize Tapo lock at the new address",
+        "description": "The saved Tapo lock LAN session was rejected or is missing. Enter the TP-Link/Tapo owner credentials authorized for this lock to obtain a fresh encrypted LAN session. Account verification may briefly use TP-Link services. The current IP and existing saved session remain unchanged if authorization or local verification fails.",
         "data": {
           "username": "TP-Link/Tapo owner account email",
           "password": "TP-Link/Tapo owner account password"
@@ -53,24 +53,31 @@
         }
       },
       "dl100_choose": {
-        "title": "Select the correct DL100",
-        "description": "Multiple DL100 locks can belong to the same Tapo account. Confirm which owner-account lock is physically reachable at {host} before Tapo Local requests a control key. Already configured locks are omitted. Choosing the wrong lock will fail authorization; no existing entries will be changed.",
+        "title": "Select the correct Tapo lock",
+        "description": "Multiple supported Tapo locks can belong to the same Tapo account. Confirm which owner-account lock is physically reachable at {host} before Tapo Local requests a control key. Already configured locks are omitted. Choosing the wrong lock will fail authorization; no existing entries will be changed.",
         "data": {
           "dl100_cloud_device": "Tapo account lock"
+        }
+      },
+      "initial_lock_calibration": {
+        "title": "Experimental lock calibration — testing only",
+        "description": "Step {step} of 3. Keep the door open. Manually move the bolt to {position} and wait for movement to stop. Confirm to read the local status. No lock or unlock command is sent during calibration.",
+        "data": {
+          "action": "Calibration action"
         }
       }
     },
     "error": {
       "cannot_connect": "Unable to connect to the device using its forced local protocol.",
       "dependency_unavailable": "Tapo Local could not prepare its required local-control runtime. No device commands were attempted. Check Settings > System > Repairs and the Home Assistant log for the exact dependency error.",
-      "dl100_session_missing": "No usable saved DL100 session was found. Reauthorize the lock with its owner account credentials to establish a new encrypted LAN session.",
-      "dl100_session_invalid": "The DL100 session import file exists but does not contain a valid saved DLKLAP session.",
-      "dl100_session_rejected": "The DL100 rejected the saved encrypted LAN session or returned an unexpected local response. Check that the lock is reachable and awake; retry or reauthorize the session. The existing device address was not changed.",
+      "dl100_session_missing": "No usable saved Tapo lock session was found. Reauthorize the lock with its owner account credentials to establish a new encrypted LAN session.",
+      "dl100_session_invalid": "The Tapo lock session import file exists but does not contain a valid saved DLKLAP session.",
+      "dl100_session_rejected": "The Tapo lock rejected the saved encrypted LAN session or returned an unexpected local response. Check that the lock is reachable and awake; retry or reauthorize the session. The existing device address was not changed.",
       "unsupported_device": "The device responded locally, but its device family or Home Assistant platform is not supported by this Tapo Local build.",
       "unknown": "Unexpected error.",
       "invalid_auth": "The device rejected the supplied credentials.",
       "credentials_hash_unavailable": "The device authenticated locally, but python-kasa did not provide a reusable credential hash. Tapo Local will not store the plaintext password.",
-      "dl100_auth_failed": "DL100 authorization failed at an unidentified step. See Home Assistant logs for the precise stage; existing configuration remains unchanged.",
+      "dl100_auth_failed": "Tapo lock authorization failed at an unidentified step. See Home Assistant logs for the precise stage; existing configuration remains unchanged.",
       "invalid_host": "Enter a valid IP address or hostname, without a URL, port, or path.",
       "device_identity_unavailable": "This entry has no verifiable device identity. The address was not changed to avoid connecting to a different device.",
       "wrong_device": "A different device responded at that address. The existing IP address was not changed.",
@@ -78,17 +85,20 @@
       "scan_failed": "The network scan failed. Check Home Assistant networking and try manual IP setup.",
       "no_devices_found": "No unconfigured Tapo devices answered. Auto mode uses Home Assistant's enabled interface CIDRs; for routed VLANs like 172.20.0.0/16, specify that CIDR directly. Legacy Kasa switches are also checked using TCP 9999.",
       "invalid_selection": "Select a device from the current discovery results.",
-      "dl100_cloud_login_failed": "DL100 owner-account login failed. Check account credentials, TP-Link cloud availability, and any account verification requirements. Details appear in Home Assistant logs.",
-      "dl100_cloud_device_failed": "Tapo Local could not retrieve or identify the DL100 devices owned by this account. Check the owner account and Home Assistant logs. No new lock session was started.",
-      "dl100_control_key_failed": "The DL100 control-key request failed. Check the error code in Home Assistant logs. If you have multiple DL100s, repeat setup and choose the lock matching this IP from the account list.",
-      "dl100_local_handshake_failed": "DL100 local encrypted handshake failed. Check that the lock is awake and reachable on TCP port 80; Home Assistant logs identify the failed handshake.",
-      "dl100_control_key_account_mismatch": "DL100 control-key rejected (15033). TP-Link reports an owner-account or handshake challenge mismatch. Use the lock's original Tapo owner account, not a shared account. If this lock already exists in Tapo Local, keep its existing session and use Reconfigure instead of adding it again.",
-      "dl100_no_unconfigured_locks": "This Tapo owner account has no unconfigured DL100 devices available. Existing locks are excluded; use their current integration entries."
+      "dl100_cloud_login_failed": "Tapo lock owner-account login failed. Check account credentials, TP-Link cloud availability, and any account verification requirements. Details appear in Home Assistant logs.",
+      "dl100_cloud_device_failed": "Tapo Local could not retrieve or identify the supported Tapo locks owned by this account. Check the owner account and Home Assistant logs. No new lock session was started.",
+      "dl100_control_key_failed": "The Tapo lock control-key request failed. Check the error code in Home Assistant logs. If you have multiple locks, repeat setup and choose the lock matching this IP from the account list.",
+      "dl100_local_handshake_failed": "Tapo lock local encrypted handshake failed. Check that the lock is awake and reachable on TCP port 80; Home Assistant logs identify the failed handshake.",
+      "dl100_control_key_account_mismatch": "Tapo lock control-key rejected (15033). TP-Link reports an owner-account or handshake challenge mismatch. Use the lock's original Tapo owner account, not a shared account. If this lock already exists in Tapo Local, keep its existing session and use Reconfigure instead of adding it again.",
+      "dl100_no_unconfigured_locks": "This Tapo owner account has no unconfigured supported Tapo locks available. Existing locks are excluded; use their current integration entries.",
+      "experimental_identity_unverified": "The experimental lock could not be uniquely matched to the owner account using its device ID or MAC address. No session was started.",
+      "calibration_read_failed": "The observed bolt state was not consistent. Check its physical position and retry, or skip calibration."
     },
     "abort": {
-      "already_configured": "This Tapo/Kasa device is already added. Open the existing integration entry to manage or reconfigure it; adding a second entry can invalidate the DL100 session.",
+      "already_configured": "This Tapo/Kasa device is already added. Open the existing integration entry to manage or reconfigure it; adding a second entry can invalidate the Tapo lock session.",
       "no_devices_found": "No devices are available from this scan; restart setup to try again.",
-      "scan_not_started": "No scan is currently running. Restart the integration setup to scan again."
+      "scan_not_started": "No scan is currently running. Restart the integration setup to scan again.",
+      "experimental_identity_unverified": "The experimental lock identity could not be verified."
     },
     "progress": {
       "scanning": "Scanning the requested network for Tapo/Kasa devices"
@@ -99,9 +109,30 @@
       "init": {
         "title": "Tapo Local options",
         "data": {
-          "poll_interval": "Polling interval (seconds)"
+          "poll_interval": "Polling interval (seconds)",
+          "auto_recovery": "Automatically recover lock IP address (experimental)",
+          "recovery_network": "Recovery network (optional private /24 or smaller CIDR)",
+          "calibrate_lock_status": "Calibrate or recalibrate lock status"
+        },
+        "data_description": {
+          "auto_recovery": "After repeated connection failures, try to find the same verified lock without re-pairing. Off by default.",
+          "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller.",
+          "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. Completing calibration enables normal lock and unlock control."
+        }
+      },
+      "calibrate_lock_status": {
+        "title": "Calibrate lock status",
+        "description": "Step {step} of 3. With the door open, manually move the bolt to {position}. Confirm only after movement has stopped. Tapo Local will read the lock without sending a command.",
+        "data": {
+          "confirm": "I have confirmed the physical bolt position"
         }
       }
+    },
+    "error": {
+      "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank.",
+      "calibration_identity": "The existing lock identity could not be verified. Calibration was not changed.",
+      "calibration_confirmation": "Confirm the physical bolt position before continuing.",
+      "calibration_read_failed": "The lock did not report a consistent expected position. Check the physical bolt and retry."
     }
   },
   "issues": {

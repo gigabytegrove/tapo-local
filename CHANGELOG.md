@@ -2,6 +2,139 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.8.0
+
+This release expands Tapo Local's smart-lock support, improves local connection reliability, and introduces a new framework for retrieving lock access records directly through Home Assistant.
+
+### New device support
+
+- Added support for the Tapo DL130.
+- Added DL105 and DL110 lock integration, with community-confirmed physical operation on the DL110.
+- Added guided lock-state calibration for models that require it.
+- Removed the separate experimental lock-control authorization requirement.
+
+### Access records and history
+
+Added automatic local access-record polling for the DL100, DL105, DL110 and DL130.
+
+Where supported by the device and firmware, Tapo Local can expose:
+
+- Last unlock method and associated user.
+- Last unlock timestamp.
+- Successful and failed access attempts.
+- Fingerprint, keypad, manual, app and palm-vein access methods.
+- Up to 25 recent access records.
+- Native Home Assistant access events for automations.
+
+The new access-record capabilities still require hardware confirmation across supported models and firmware versions. Unsupported access records remain unavailable rather than being fabricated. Fingerprint enrollment and credential management remain in the Tapo app.
+
+### Reliability improvements
+
+- Improved automatic local-session renewal.
+- Added optional automatic IP address recovery for all four supported lock models.
+- Improved authenticated device identity verification.
+- Improved physical lock-state verification following commands.
+- Preserved existing lock calibration when a device changes its IP address.
+- Expanded privacy-safe diagnostics and access-record handling.
+- Improved device-name decoding during account selection.
+- Extended the bounded python-kasa dependency range to include 0.13.x, which Home Assistant 2026.12 uses.
+- Renamed the shared lock backend and authorization modules to reflect the DLKLAP protocol used by DL100, DL105, DL110 and DL130. Existing configuration, stored credentials, session keys and entity identities remain unchanged.
+
+### Upgrade notes
+
+Existing stable and beta users can update through HACS normally and restart Home Assistant.
+
+- Keep existing configuration entries, device identities, saved sessions and calibration.
+- HACS users update and restart normally. Manual upgrades must replace the complete integration code directory rather than merge files; do not modify `.storage`.
+- Previously calibrated locks do not require re-pairing or recalibration.
+- DL105 physical operation, session renewal and automatic address recovery still need additional hardware confirmation.
+- See [access-record qualification](https://github.com/gigabytegrove/tapo-local/blob/main/docs/LOCK_ACCESS_RECORDS.md) for supported data and limitations.
+
+### Community contributions
+
+Special thanks to [@bissli82](https://github.com/bissli82), [@momoz](https://github.com/momoz), [@psilves1](https://github.com/psilves1) and [@mballoni](https://github.com/mballoni) for their contributions, hardware testing and feedback.
+
+Please continue reporting device compatibility and issues through [GitHub Issues](https://github.com/gigabytegrove/tapo-local/issues).
+
+Thank you for supporting Tapo Local and local-first Home Assistant integrations!
+
+## 0.7.11-beta.3
+
+I previously released Beta 3, noticed an error in the build, and pulled it back. This is the corrected Beta 3 release, published again under the same version number. If you installed the original Beta 3, redownload this release manually through HACS and restart Home Assistant.
+
+### WARNING — DEVELOPMENT / TESTING ONLY
+
+DL105 and DL110 lock support is experimental and intended for development and testing only. It is not production-ready. Test lock and unlock with the door open and physical access to the lock. Do not rely on these devices in security-critical automations. Report all issues in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
+### Fixed
+- A calibrated DL105/DL110 exposes its normal lock entity without a second experimental-control opt-in. Existing saved calibration and sessions remain usable, including entries with the old option set to false.
+- Preserve @psilves1's authenticated DL110 device-info correction; use the same identity read for DL105 when its status responses lack evidence. Check identity before the requested command, then verify its physical result using signed status reads without repeating the entire preflight.
+- Renew an expired local session on the initial command read when the existing owner credentials are available. Never automatically replay an uncertain physical command.
+- Expose the existing optional automatic IP recovery to DL105/DL110. Require a verified saved-session device identity before changing the address; keep calibration tied to the device ID/model rather than its IP.
+- Remove the obsolete experimental-control checkbox and contradictory help text. Keep DL100/DL130 control behavior unchanged.
+
+### Upgrade notes
+- Redownload `v0.7.11-beta.3` in HACS and restart. Keep existing entries and private sessions. Previously calibrated locks require no second authorization or recalibration. Complete calibration through Configure if it was skipped.
+- DL105 and DL110 remain experimental; DL110 physical operation was verified with the contributor patch, not this complete build. Hardware qualification of session renewal and automatic recovery remains outstanding. Report results in issue #8.
+
+### Community contributions
+- Thanks to [@psilves1](https://github.com/psilves1) for the hardware-tested identity correction and [@momoz](https://github.com/momoz) for the original reference implementation.
+
+## 0.7.11-beta.2
+
+### Added
+- Opt-in experimental DL105/DL110 lock and unlock commands, with identity checks, authenticated responses, bounded physical-state verification and no automatic command replay.
+- Initial-setup calibration and stricter owner-account ID/MAC matching.
+- Privacy-safe experimental lock diagnostics and hardware testing instructions.
+- Experimental DL105 discovery and read-only polling on the shared DLKLAP backend.
+- Owner-confirmed DL105/DL110 lock status calibration through Configure, with repeatable physical observations and identity-bound persistence.
+- A normal calibrated lock status sensor and fresh-only raw bolt status reporting for experimental locks.
+- Opt-in automatic lock address recovery for DL100 and DL130. After three connection failures during normal polling, or a connection failure at startup, the integration can look for the same saved device ID within a bounded private IPv4 network.
+- A new recovery network option accepts an explicit private /24 or smaller CIDR for routed IoT networks. Leaving it blank uses an eligible Home Assistant adapter containing the old address. No large network sweeps or legacy TCP probes occur during automatic recovery.
+- Recovery verifies a candidate with the existing local session, authenticated response signatures and an exact device ID before updating the existing entry. The candidate path never sends bolt commands or starts cloud authorization.
+
+### Changed
+- Use Home Assistant's options-flow reload mechanism instead of an entry-wide update listener. Automatic address changes do not require recreating or reloading the entry; manual reconfiguration continues to use the existing explicit reload flow.
+
+### Safety and limitations
+- Experimental and disabled by default. Real DL100/DL130 identity and response signature compatibility have not yet been verified for this path. Missing or ambiguous discovery IDs, missing authenticated IDs, invalid signatures, expired sessions, or unavailable candidates leave the address unchanged.
+- Existing transient connection grace behavior is unchanged. DL105 and DL110 default to read-only and are excluded from automatic recovery. Experimental bolt control is opt-in and not production supported. Calibration alone never enables commands. Other Tapo and Kasa devices retain manual reconfiguration.
+- Automatic recovery does not currently run after protocol/authentication errors, and does not renew a session at an unverified new address.
+
+### Upgrade notes
+- Preserve existing config entries and saved sessions. Back up Home Assistant before testing the nightly, then enable automatic recovery for a test lock in its integration options.
+- See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md). Use manual Reconfigure if verification fails.
+
+### Community contributions
+- Thanks to [@momoz](https://github.com/momoz) for the DL110/DL105 reference patches and hardware observations in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+
+## 0.7.11-beta
+
+### Added
+- Nightly development build combining the DL130 contribution and experimental DL110 qualification.
+- DL130 uses the existing DLKLAP backend for discovery, account selection, session setup, polling and lock/unlock. Preserve the configured model when running info omits it.
+- DL110 discovery requires explicit DLKLAP over HTTP port 80. Setup attempts existing owner-account authorization; read-only polling exposes raw lock status and attempts battery reporting.
+
+### Fixed
+- Decode readable base64 lock names in the owner-account picker.
+- Preserve existing DL100 behavior and saved sessions; separate experimental and verified models in account selection.
+
+### Changed
+- Remove legacy GitHub Actions workflows and their update configuration. Validate and publish locally.
+
+### Safety and limitations
+- DL130 physical setup, polling and bolt control were verified by the contributor; session renewal and independent hardware regression remain outstanding.
+- DL110 is not yet physically verified. Bolt commands are disabled at the entity and backend layers; raw codes are not verified physical positions. HTTPS/AES variants are not supported by this experiment.
+- Initial authorization and session renewal may require TP-Link cloud access.
+
+### Community contributions
+- Thanks to [@bissli82](https://github.com/bissli82) for the DL130 implementation and testing in [PR #13](https://github.com/gigabytegrove/tapo-local/pull/13).
+
+### Upgrade notes
+- Nightly testing only; back up Home Assistant, retain existing entries and sessions, and restart after updating.
+- Select this prerelease in HACS once published. Add the DL130 or experimental DL110 by IP.
+- See [DL110 qualification instructions](docs/DL110_EXPERIMENTAL.md) and [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8). Remove only the experimental DL110 entry before returning to a version without the write guard.
+
 ## 0.7.10
 
 ### Security

@@ -18,6 +18,9 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import is_experimental_lock_model, lock_base_model, safe_raw_lock_status
+from .lock_calibration import calibrated_label
+from .lock_access import as_datetime, MODELS
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
 from .kasa_feature_entity import MANUAL_FEATURE_IDS, TPLinkKasaFeatureEntity
@@ -33,9 +36,22 @@ async def async_setup_entry(
     entities: list[SensorEntity] = []
 
     if coordinator.is_lock:
-        entities.append(TPLinkDL100BatterySensor(coordinator))
+        entities.append(TPLinkDLKLAPBatterySensor(coordinator))
+        if coordinator.device.read_only:
+            entities.append(TPLinkExperimentalRawStatusSensor(coordinator))
+            if is_experimental_lock_model(entry.data.get("model")):
+                entities.append(TPLinkCalibratedStatusSensor(coordinator))
         if coordinator.sysinfo.get("rssi") is not None:
-            entities.append(TPLinkDL100RssiSensor(coordinator))
+            entities.append(TPLinkDLKLAPRssiSensor(coordinator))
+        if lock_base_model(entry.data.get("model")) in MODELS:
+            for key, name in (
+                ("last_unlock_method", "Last unlock method"),
+                ("last_unlock_user", "Last unlocked by"),
+                ("last_unlock_time", "Last unlock time"),
+                ("last_access_result", "Last access result"),
+                ("access_history", "Recent access records"),
+            ):
+                entities.append(TPLinkLockAccessSensor(coordinator, key, name))
         async_add_entities(entities)
         return
 
@@ -72,8 +88,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TPLinkDL100BatterySensor(TPLinkLocalEntity, SensorEntity):
-    """DL100 battery level."""
+class TPLinkDLKLAPBatterySensor(TPLinkLocalEntity, SensorEntity):
+    """DLKLAP lock battery level."""
 
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -92,8 +108,8 @@ class TPLinkDL100BatterySensor(TPLinkLocalEntity, SensorEntity):
         return None
 
 
-class TPLinkDL100RssiSensor(TPLinkLocalEntity, SensorEntity):
-    """DL100 Wi-Fi RSSI when supplied by the lock."""
+class TPLinkDLKLAPRssiSensor(TPLinkLocalEntity, SensorEntity):
+    """DLKLAP lock Wi-Fi RSSI when supplied by the lock."""
 
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
@@ -216,3 +232,99 @@ class TPLinkFeatureSensor(TPLinkKasaFeatureEntity, SensorEntity):
         if isinstance(value, (str, int, float, date, datetime)) or value is None:
             return value
         return str(value)
+
+
+class TPLinkExperimentalRawStatusSensor(TPLinkLocalEntity, SensorEntity):
+    """Uninterpreted bolt-state code for community qualification."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
+        super().__init__(coordinator, key="raw_lock_status", name="Raw lock status")
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.lock_status_is_fresh
+        )
+
+    @property
+    def native_value(self):
+        if not self.available:
+            return None
+        return safe_raw_lock_status(self.coordinator.sysinfo.get("lock_status"))
+
+
+class TPLinkCalibratedStatusSensor(TPLinkLocalEntity, SensorEntity):
+    """Read-only physical position inferred from owner-confirmed observations."""
+
+    _attr_icon = "mdi:lock"
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
+        super().__init__(coordinator, key="lock_status", name="Lock status")
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.lock_status_is_fresh
+            and self.coordinator.device.read_only
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        if not self.available:
+            return None
+
+        entry = self.coordinator.entry
+
+        if lock_base_model(self.coordinator.model) != lock_base_model(
+            entry.data.get("model")
+        ):
+            return None
+
+        return calibrated_label(
+            entry,
+            self.coordinator.sysinfo.get("lock_status"),
+        )
+
+
+
+class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
+    """Device-reported access metadata; unknown is never a fabricated value."""
+
+    def __init__(self, coordinator: TPLinkLocalCoordinator, key: str, name: str) -> None:
+        super().__init__(coordinator, key=key, name=name)
+        self.key = key
+        if key == "last_unlock_time":
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def available(self) -> bool:
+        return (super().available and self.coordinator.lock_status_is_fresh
+                and self.native_value is not None)
+
+    @property
+    def native_value(self):
+        data = self.coordinator.lock_access
+        unlock = data.get("last_unlock") or {}
+        if self.key == "access_history":
+            return len(data["records"]) if data.get("history_supported") else None
+        if self.key == "last_access_result":
+            return data.get("last_result")
+        if self.key == "last_unlock_time":
+            return as_datetime(unlock.get("timestamp"))
+        return unlock.get("method" if self.key == "last_unlock_method" else "user")
+
+    @property
+    def extra_state_attributes(self):
+        if self.key != "access_history":
+            return None
+        data = self.coordinator.lock_access
+        if not data.get("history_supported"):
+            return None
+        return {"total_count": data.get("total"), "records": [
+            {**record, "timestamp": as_datetime(record["timestamp"]).isoformat()}
+            for record in data["records"]
+        ]}

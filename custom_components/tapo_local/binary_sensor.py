@@ -23,7 +23,7 @@ async def async_setup_entry(
     entities: list[BinarySensorEntity] = []
 
     if coordinator.is_lock:
-        entities.append(TPLinkDL100LowBatteryBinarySensor(coordinator))
+        entities.append(TPLinkDLKLAPLowBatteryBinarySensor(coordinator))
         async_add_entities(entities)
         return
 
@@ -56,8 +56,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TPLinkDL100LowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
-    """DL100 low-battery warning."""
+class TPLinkDLKLAPLowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
+    """DLKLAP lock low-battery warning."""
 
     _attr_device_class = BinarySensorDeviceClass.BATTERY
 
@@ -65,11 +65,14 @@ class TPLinkDL100LowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
         super().__init__(coordinator, key="battery_low", name="Battery low")
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         info = self.coordinator.sysinfo
-        return bool(
-            info.get("at_low_battery", info.get("low_battery", False))
-        )
+        value = info.get("at_low_battery", info.get("low_battery"))
+        if self.coordinator.device.read_only:
+            if type(value) is bool or (type(value) is int and value in (0, 1)):
+                return bool(value)
+            return None
+        return bool(value)
 
 
 class TPLinkMotionBinarySensor(TPLinkKasaFeatureEntity, BinarySensorEntity):

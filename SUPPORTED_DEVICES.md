@@ -1,6 +1,6 @@
 # Supported devices
 
-**For new users:** Only the three models in the hardware-verified table below have been tested directly with Tapo Local hardware. Other models below are compatibility examples based on upstream python-kasa fixture data, not a guarantee that every hardware or firmware revision works. Home Assistant automatically installs the required python-kasa dependency (minimum 0.11.0.1).
+**For new users:** The table below distinguishes hardware verification from experimental support. Other models below are compatibility examples based on upstream python-kasa fixture data, not a guarantee that every hardware or firmware revision works. Home Assistant automatically installs the required python-kasa dependency (minimum 0.11.0.1).
 
 
 Tapo Local is **capability-driven**. It does not maintain a brittle model whitelist for normal python-kasa devices.
@@ -20,6 +20,9 @@ This document separates:
 | KS200 | wall switch | IOT/XOR TCP 9999 | Verified |
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
+| DL130 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock (uses the shared DLKLAP backend) |
+| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Control after calibration; physical qualification pending |
+| DL110 | smart lock | Explicit DLKLAP HTTP 80 | Community verified corrected beta.3; control after calibration |
 
 ## Legacy Kasa IOT / XOR
 
@@ -206,7 +209,19 @@ Current verified behavior:
 - low-battery binary sensor
 - persistent private DLKLAP session storage
 
-Initial setup uses the original Tapo owner's credentials to authorize an encrypted local session. If your account contains multiple DL100s, setup lets you choose the correct lock when it cannot be matched automatically. Later lock commands use the local network; authorizing a new encrypted session still requires TP-Link cloud access.
+Initial setup uses the original Tapo owner's credentials to authorize an encrypted local session. If your account contains multiple supported DL-series locks, setup lets you choose the correct lock when it cannot be matched automatically. Later lock commands use the local network; authorizing a new encrypted session still requires TP-Link cloud access.
+
+## Tapo DL130
+
+The DL130 identifies itself on the LAN as `SMART.TAPOLOCK` / `DL130(US)` and answers on HTTP port 80 with the same DLKLAP handshake as the DL100. Tapo Local therefore runs it on the shared DLKLAP backend: same setup flow, owner-account session authorization, entities and lock-state mapping (`lock_status` 0 = locked, 1 = unlocked).
+
+Verified on a DL130(US): setup through the owner account, lock status, battery, low-battery warning, and physical lock and unlock from Home Assistant with post-write state verification.
+
+Fingerprint and palm-vein enrollment, keypad credential management and the doorbell button are not exposed. Access-method recognition is conditional on recognized local access records.
+
+## Tapo DL105 and DL110
+
+0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 physical confirmation is pending. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
 ## Not yet advertised
 
@@ -229,3 +244,9 @@ For example, one hardware revision can use legacy XOR while a later revision use
 Tapo Local therefore selects support by **locally detected transport family and capability**, not model name alone.
 
 A model appearing in this document means Tapo Local has a compatible implementation path for the upstream-tested class/revision. It does not mean every firmware ever shipped under that retail model has been physically tested by the Tapo Local project.
+
+
+
+### Access records
+
+DL100, DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).

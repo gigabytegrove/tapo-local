@@ -1,4 +1,4 @@
-"""Tests for the DL100 session backend."""
+"""Tests for the shared DLKLAP backend, including DL100 control."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ pkg = types.ModuleType("custom_components.tapo_local")
 pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("custom_components.tapo_local", pkg)
 
-backend = importlib.import_module("custom_components.tapo_local.dl100_backend")
+backend = importlib.import_module("custom_components.tapo_local.dlklap_backend")
 
 
 def _state(seq: int = 1234) -> dict:
@@ -44,27 +44,27 @@ class DL100SessionTests(unittest.TestCase):
         )
 
     def test_session_export_round_trip(self) -> None:
-        original = backend.DL100LocalSession.from_state(_state())
-        restored = backend.DL100LocalSession.from_state(original.export())
+        original = backend.DLKLAPLocalSession.from_state(_state())
+        restored = backend.DLKLAPLocalSession.from_state(original.export())
         self.assertEqual(restored.export(), original.export())
 
     def test_runtime_has_no_cloud_bootstrap_methods(self) -> None:
-        self.assertFalse(hasattr(backend.DL100LocalDevice, "_cloud_login"))
-        self.assertFalse(hasattr(backend.DL100LocalDevice, "_handshake0"))
-        self.assertFalse(hasattr(backend.DL100LocalDevice, "_fetch_control_key"))
+        self.assertFalse(hasattr(backend.DLKLAPLocalDevice, "_cloud_login"))
+        self.assertFalse(hasattr(backend.DLKLAPLocalDevice, "_handshake0"))
+        self.assertFalse(hasattr(backend.DLKLAPLocalDevice, "_fetch_control_key"))
 
 
 class DL100PersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejected_request_is_not_checkpointed_without_reauth(self) -> None:
         saver = AsyncMock()
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.100",
             session_state=_state(500),
             session_saver=saver,
         )
 
         device._post_sync = lambda body, seq: (403, b"")
-        with self.assertRaises(backend.DL100SessionError):
+        with self.assertRaises(backend.DLKLAPSessionError):
             await device.request("getLockStatus")
 
         saver.assert_not_awaited()
@@ -72,7 +72,7 @@ class DL100PersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_403_reauthenticates_and_retries(self) -> None:
         saver = AsyncMock()
         refresher = AsyncMock(return_value=_state(900))
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.100",
             session_state=_state(500),
             session_saver=saver,
@@ -113,7 +113,7 @@ class DL100PersistenceTests(unittest.IsolatedAsyncioTestCase):
 
 class DL100ControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_set_lock_uses_local_1_and_verifies_state(self) -> None:
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.100",
             session_state=_state(),
         )
@@ -136,7 +136,7 @@ class DL100ControlTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_set_unlock_uses_local_1_and_verifies_state(self) -> None:
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.100",
             session_state=_state(),
         )
@@ -159,7 +159,7 @@ class DL100ControlTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_set_lock_raises_when_physical_state_does_not_change(self) -> None:
-        device = backend.DL100LocalDevice(
+        device = backend.DLKLAPLocalDevice(
             "192.0.2.100",
             session_state=_state(),
         )
@@ -173,7 +173,7 @@ class DL100ControlTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.object(backend.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaisesRegex(
-                backend.DL100LocalError,
+                backend.DLKLAPLocalError,
                 "physical state remained lock_status=1",
             ):
                 await device.set_lock(True)
