@@ -19,7 +19,7 @@ Thanks for helping. Bug reports and device suggestions are welcome even if you d
 
 ## Run tests for developers
 
-Use Python 3.13 in a separate development environment, from the repository root. The official HACS and Hassfest checks run in GitHub Actions for Marketplace catalog eligibility. The dependency matrix below and public release publication remain maintainer-controlled; no automated publishing workflows are used.
+Use Python 3.13 in a separate development environment, from the repository root. GitHub Actions are disabled and must not be added; all validation and publication are maintainer-controlled.
 
 ~~~bash
 python3 -m pip install 'python-kasa[speedups]==0.11.0.1'
