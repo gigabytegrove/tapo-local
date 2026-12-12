@@ -183,7 +183,7 @@ DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP r
 ## Development and releases
 
 - **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
-- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after local validation. GitHub Actions are not used; releases are published manually by the maintainer.
+- **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after local validation. The official HACS and Hassfest checks run in GitHub Actions for Marketplace catalog eligibility; releases remain manually validated and published by the maintainer.
 - Public version numbers come from `custom_components/tapo_local/manifest.json`. A documentation-only edit on `dev` does not change that version or create a new release.
 - Read the [changelog](CHANGELOG.md) for what changed, and use [GitHub Releases](https://github.com/gigabytegrove/tapo-local/releases) for public versions. Development commits are not advertised as installed releases.
 
