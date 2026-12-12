@@ -41,7 +41,6 @@ class TPLinkKasaLight(TPLinkLocalEntity, LightEntity):
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, key="light", name=None)
-        self._attr_icon = "mdi:lightbulb"
 
     @property
     def supported_color_modes(self) -> set[ColorMode]:

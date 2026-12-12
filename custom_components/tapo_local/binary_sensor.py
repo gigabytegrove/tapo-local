@@ -78,6 +78,8 @@ class TPLinkDLKLAPLowBatteryBinarySensor(TPLinkLocalEntity, BinarySensorEntity):
 class TPLinkMotionBinarySensor(TPLinkKasaFeatureEntity, BinarySensorEntity):
     """Calculated live PIR motion state from python-kasa."""
 
+    _use_feature_icon = False
+
     _attr_device_class = BinarySensorDeviceClass.MOTION
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
@@ -90,6 +92,8 @@ class TPLinkMotionBinarySensor(TPLinkKasaFeatureEntity, BinarySensorEntity):
 
 class TPLinkFeatureBinarySensor(TPLinkKasaFeatureEntity, BinarySensorEntity):
     """Any additional boolean read-only feature provided by python-kasa."""
+
+    _use_feature_icon = False
 
     def __init__(
         self,

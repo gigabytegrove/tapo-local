@@ -36,7 +36,6 @@ class TPLinkDLKLAPLock(TPLinkLocalEntity, LockEntity):
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, key="lock", name=None)
-        self._attr_icon = "mdi:lock"
 
     @property
     def available(self) -> bool:
