@@ -49,6 +49,8 @@ def feature_display_value(value: Any) -> Any:
 class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
     """Base entity backed directly by one python-kasa Feature."""
 
+    _use_feature_icon = True
+
     def __init__(
         self,
         coordinator: TPLinkLocalCoordinator,
@@ -75,7 +77,8 @@ class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
             name=resolved_name,
         )
         self.feature_id = feature_id
-        self._attr_icon = feature.icon
+        if self._use_feature_icon:
+            self._attr_icon = feature.icon
         self._attr_entity_category = feature_category(feature)
         if feature.category == Feature.Category.Debug:
             self._attr_entity_registry_enabled_default = False

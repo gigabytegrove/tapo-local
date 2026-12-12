@@ -32,7 +32,6 @@ class TAPOLocalFan(TPLinkLocalEntity, FanEntity):
 
     _attr_supported_features = FanEntityFeature.SET_SPEED
     _attr_speed_count = 4
-    _attr_icon = "mdi:fan"
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, key="fan", name="Fan")

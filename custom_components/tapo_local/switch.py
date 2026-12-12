@@ -61,6 +61,9 @@ async def async_setup_entry(
 
 
 class _BaseFeatureSwitch(TPLinkKasaFeatureEntity, SwitchEntity):
+    # Let Home Assistant select an icon from the current switch state.
+    _use_feature_icon = False
+
     @property
     def is_on(self) -> bool:
         return bool(self.feature_value)
@@ -77,7 +80,6 @@ class TPLinkRelaySwitch(_BaseFeatureSwitch):
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, "state", key="relay", name=None)
-        self._attr_icon = "mdi:light-switch"
 
 
 class TPLinkLedSwitch(_BaseFeatureSwitch):

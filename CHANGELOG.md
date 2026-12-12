@@ -2,6 +2,20 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.8.1
+
+This maintenance release fixes static entity icons that could make a device appear to be on or locked even when its actual state was different.
+
+### Fixed
+
+- Allow Home Assistant to choose state-dependent icons for lights, switches, fans and locks rather than overriding them with fixed icons.
+- Prevent inherited python-kasa feature icons from overriding native state icons for switches (including child outlets) and binary sensors (including motion). Diagnostic and other non-binary feature icons are retained.
+- Thanks to [@nemws1](https://github.com/nemws1) for reporting and isolating the issue in [#20](https://github.com/gigabytegrove/tapo-local/issues/20).
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. Existing entities, automations, configuration, saved sessions and lock calibration remain unchanged. No re-pairing is required. If you manually customized an entity icon in Home Assistant, remove that customization to use the native icon.
+
 ## 0.8.0
 
 This release expands Tapo Local's smart-lock support, improves local connection reliability, and introduces a new framework for retrieving lock access records directly through Home Assistant.
