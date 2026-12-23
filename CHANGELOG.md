@@ -2,6 +2,46 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.8.3
+
+This release restores Kasa plugs and power strips, such as the HS300, that stop accepting the older local protocol and keep only authenticated local control (KLAP). Existing entries are repaired in place, so you do not need to remove and re-add the device.
+
+### Fixed
+
+- When a device closes its legacy interface (TCP 9999) but still offers KLAP, Tapo Local now updates the existing entry instead of retrying a refused connection forever. Entity IDs, names, history and automations are kept, and each outlet remains individually controllable.
+- If another of your devices is already authorized over KLAP with the same TP-Link account, the change happens automatically using that saved authorization. Otherwise, Home Assistant asks for your TP-Link account credentials.
+- **Reconfigure**, or adding the device again by its address, now repairs the existing entry instead of failing or creating a duplicate.
+- An entry no longer controls a different Kasa device that has taken over its old IP address.
+- Diagnostics can now be downloaded for an entry that failed to set up.
+
+### Changed
+
+- Setup now gives separate messages for an unsupported device family, a supported device without a usable local protocol, and a different device at the address.
+- Plugs, switches, lights and strips now store their MAC address and register it with Home Assistant. When Home Assistant sees the device at a new IP address, Tapo Local verifies it and updates the entry. Existing entries gain this after their next successful connection. Lock behavior is unchanged.
+- Setup errors and diagnostics show the last four digits of the MAC address so that identical devices can be told apart. The full address appears on the device page but is kept out of files you may share publicly.
+- Devices that report no stable identity are no longer added using only their IP address.
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. No device needs to be removed or added again. If an affected strip asks for attention, open **Settings → Devices & services**, select the Tapo Local prompt, and enter the TP-Link account that owns the device. The password is used only for local verification and is not stored.
+
+### Known limitations
+
+- This was tested with a simulated HS300 in Home Assistant. Confirmation on physical HS300 hardware is still needed.
+- If a device was already deleted from Home Assistant, add it again by IP address.
+
+Thanks to [@KelleyAB](https://github.com/KelleyAB) for the detailed report in [#24](https://github.com/gigabytegrove/tapo-local/issues/24).
+
+## 0.8.2
+
+### Fixed
+
+- Allow Kasa plugs and power strips that report the `IOT.SMARTPLUGSWITCH` family to be added over KLAP ([#24](https://github.com/gigabytegrove/tapo-local/issues/24)).
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. Existing entries that still use the older local protocol are not converted by this version; use 0.8.3 or later.
+
 ## 0.8.1
 
 This maintenance release fixes static entity icons that could make a device appear to be on or locked even when its actual state was different.

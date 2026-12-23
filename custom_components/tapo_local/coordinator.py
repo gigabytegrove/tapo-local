@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -17,12 +18,15 @@ from .const import (
     DEFAULT_LOCK_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
     TRANSPORT_DLKLAP,
+    TRANSPORT_XOR,
 )
 from .dlklap_backend import DLKLAPConnectionError
 from .errors import TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
 from .const import lock_base_model
 from .lock_access import LockAccessReader, MODELS
+from .discovery import DISCOVERY_SUPPORTED
+from .transport_migration import async_check_transport, device_label, entry_mac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +35,11 @@ _LOGGER = logging.getLogger(__name__)
 # known-good state for two consecutive transport failures, then mark the device
 # unavailable on the third miss. Protocol/session failures are never masked.
 DLKLAP_CONNECTION_GRACE_POLLS = 2
+
+# A legacy device that stops answering may have switched to KLAP. Check after a
+# few failed polls, then only occasionally while it stays offline.
+LEGACY_TRANSPORT_CHECK_AFTER = 3
+LEGACY_TRANSPORT_CHECK_EVERY = 60
 
 
 class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -81,6 +90,35 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._consecutive_connection_failures == 0
         )
 
+    async def _async_check_legacy_transport(self) -> None:
+        """Reload a running XOR entry once its device offers only KLAP.
+
+        Setup then verifies the device and updates the entry, or asks for the
+        account credentials. The first refresh is handled by setup itself.
+        """
+        if (
+            self._last_good_data is None
+            or self.entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) != TRANSPORT_XOR
+        ):
+            return
+        self._consecutive_connection_failures += 1
+        failures = self._consecutive_connection_failures
+        if (
+            failures != LEGACY_TRANSPORT_CHECK_AFTER
+            and failures % LEGACY_TRANSPORT_CHECK_EVERY
+        ):
+            return
+        check = await async_check_transport(
+            self.entry.data[CONF_HOST], entry_mac(self.entry)
+        )
+        if check.status == DISCOVERY_SUPPORTED:
+            _LOGGER.warning(
+                "%s stopped answering its legacy local interface but offers "
+                "KLAP; reloading the entry to update its connection",
+                device_label(self.entry),
+            )
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = await self.device.get_state()
@@ -120,7 +158,9 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.entry.title,
                     exc,
                 )
-            raise UpdateFailed(str(exc)) from exc
+                raise UpdateFailed(str(exc)) from exc
+            await self._async_check_legacy_transport()
+            raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
 
         if self.is_lock and self._consecutive_connection_failures:
             _LOGGER.info(

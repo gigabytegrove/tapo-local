@@ -29,6 +29,13 @@ python3 -m unittest discover -s tests -v
 python3 tools/render_release_notes.py "$(python3 -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/tapo_local/manifest.json").read_text())["version"])')"
 ~~~
 
+The Home Assistant end-to-end tests run the integration inside a real Home Assistant core against a simulated HS300. They need a separate environment with the Python version required by the current Home Assistant release, and local ports TCP 9999 and UDP 20002 must be free:
+
+~~~bash
+python3 -m pip install pytest-homeassistant-custom-component 'python-kasa==0.13.0'
+python3 -m pytest tests/ha -o asyncio_mode=auto
+~~~
+
 The shared DL-series protocol implementation lives in `dlklap_backend.py` and `dlklap_auth.py`. Keep legacy persisted configuration and private storage identifiers unchanged when refactoring Python modules. These commands are for a separate development environment, not for installing Tapo Local inside Home Assistant. Normal Home Assistant installations manage their Python dependencies automatically.
 
 ## Release notes and reviews

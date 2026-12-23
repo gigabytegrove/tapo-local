@@ -86,6 +86,8 @@ Bulbs, light strips, and dimmers are exposed as native Home Assistant light enti
 
 ## Modern Kasa/Tapo SMART devices
 
+Some Kasa IOT plugs and strips, including HS300 hardware 2.0, use KLAP instead of legacy XOR. An existing XOR entry whose device drops TCP 9999 is moved to KLAP in place after Tapo Local verifies that it is the same device.
+
 Tapo Local performs targeted local TDP discovery, preserves the device-advertised family/encryption settings, and connects through python-kasa using the exact AES/KLAP parameters.
 
 Initial local authentication may require the TP-Link account credentials authorized for the device. Plaintext credentials are not retained after setup.
