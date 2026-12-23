@@ -87,6 +87,8 @@ class FakeEntry:
             "device_type": "WallSwitch",
         }
         self.options = {"poll_interval": 11}
+        self.state = "loaded"
+        self.runtime_data = types.SimpleNamespace(last_update_success=True)
         if transport == TRANSPORT_SMART:
             self.data.update({
                 CONF_DEVICE_FAMILY: "SMART.KASASWITCH",
@@ -119,8 +121,9 @@ def _extract_real_reconfigure_method() -> type:
     )
     methods = [
         node for node in config_cls.body
-        if isinstance(node, ast.AsyncFunctionDef)
+        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
         and node.name in (
+            "_legacy_entry_is_offline",
             "async_step_reconfigure",
             "async_step_reconfigure_dl100_credentials",
         )
@@ -150,6 +153,8 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
         self.provision_device_id = None
         self.provision_attempts = []
         self.dependencies_fail = False
+        self.transport_status = "cannot_connect"
+        self.transport_checks = []
         self.reloads = 0
         self.unique_ids = []
         testcase = self
@@ -225,6 +230,10 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
                 "terminal_uuid": terminal_uuid or "NEW-UUID",
             }
 
+        async def fake_check_transport(host, expected_mac=None):
+            testcase.transport_checks.append(host)
+            return types.SimpleNamespace(status=testcase.transport_status)
+
         async def fake_ensure_kasa(hass):
             if testcase.dependencies_fail:
                 raise FakeDependencyError()
@@ -290,6 +299,16 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
             "KASA_CREDENTIAL_STORE_VERSION": KASA_CREDENTIAL_STORE_VERSION,
             "TPLinkLocalDependencyError": FakeDependencyError,
             "async_import_module": fake_import_module,
+            "config_entries": types.SimpleNamespace(
+                ConfigEntry=object,
+                ConfigEntryState=types.SimpleNamespace(LOADED="loaded"),
+            ),
+            "DISCOVERY_SUPPORTED": "supported",
+            "async_check_transport": fake_check_transport,
+            "entry_mac": lambda entry: None,
+            "same_device": lambda entry, info: (
+                info.get("device_id") == entry.unique_id
+            ),
             "async_ensure_kasa": fake_ensure_kasa,
         }
         exec(compile(_extract_real_reconfigure_method(), str(SOURCE), "exec"), ns)
@@ -297,7 +316,7 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
         self.flow.hass = FakeHass()
         self.flow._get_reconfigure_entry = lambda: testcase.entry
 
-        async def set_id(device_id):
+        async def set_id(device_id, *, raise_on_progress=True):
             testcase.unique_ids.append(device_id)
 
         def verify_id():
@@ -322,6 +341,38 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
         self.flow.async_update_reload_and_abort = update
         self.flow.async_show_form = form
         self.flow.async_abort = lambda *, reason: {"type": "abort", "reason": reason}
+
+    async def test_klap_only_device_is_offered_a_transport_update(self):
+        self.kasa_exception = FakeBackendError()
+        self.transport_status = "supported"
+        started = []
+
+        async def start(entry, host):
+            started.append((entry, host))
+            return {"type": "form", "step_id": "update_transport"}
+
+        self.flow._async_start_transport_update = start
+        for state, host in (
+            ("loaded", "192.0.2.20"),
+            ("setup_retry", "192.0.2.10"),
+        ):
+            with self.subTest(state=state):
+                self.entry.state = state
+                response = await self.flow.async_step_reconfigure({CONF_HOST: host})
+                self.assertEqual(response["step_id"], "update_transport")
+                self.assertEqual(started[-1], (self.entry, host))
+        self.assertEqual(self.entry.data[CONF_HOST], "192.0.2.10")
+        self.assertEqual(self.entry.data[CONF_TRANSPORT], TRANSPORT_XOR)
+
+    async def test_transport_errors_stay_distinct(self):
+        self.kasa_exception = FakeBackendError()
+        for status in ("unsupported_device", "unsupported_transport", "wrong_device"):
+            with self.subTest(status=status):
+                self.transport_status = status
+                response = await self.flow.async_step_reconfigure(
+                    {CONF_HOST: "192.0.2.20"}
+                )
+                self.assertEqual(response["errors"], {"base": status})
 
     async def test_form_prefills_current_host(self):
         response = await self.flow.async_step_reconfigure()

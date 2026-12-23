@@ -8,7 +8,8 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import safe_raw_lock_status
+from .const import CONF_ENCRYPTION_TYPE, CONF_TRANSPORT, TRANSPORT_XOR, safe_raw_lock_status
+from .transport_migration import entry_mac
 
 TO_REDACT = {
     "deviceId", "device_id", "mac", "mic_mac", "alias",
@@ -21,6 +22,8 @@ TO_REDACT = {
     "session", "secret", "authorization", "serial_number",
     "serialNumber", "lock_identity_mac", "sa_user_id",
     "email", "nickname", "device_name",
+    # Power strips build each outlet ID from the full device ID.
+    "id",
 }
 
 SAFE_LOCK_FIELDS = (
@@ -55,13 +58,33 @@ def _safe_scalar(value: Any) -> Any:
     return None
 
 
+def _entry_details(entry: ConfigEntry) -> dict[str, Any]:
+    """Describe the connection and tell units apart without a full MAC.
+
+    Diagnostics are attached to public issues. The last four digits match the
+    full MAC shown on the device page and usually the default device name.
+    """
+    mac = entry_mac(entry)
+    return {
+        "model": _safe_scalar(entry.data.get("model")),
+        "device_type": _safe_scalar(entry.data.get("device_type")),
+        "transport": entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR),
+        "encryption_type": entry.data.get(CONF_ENCRYPTION_TYPE),
+        "mac_ending": mac.replace(":", "")[-4:].upper() if mac else None,
+        "setup_state": getattr(entry.state, "value", None),
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry,
 ) -> dict[str, Any]:
     """Expose useful lock testing evidence without raw session data."""
 
-    coordinator = entry.runtime_data
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        # Setup never succeeded, which is when this information matters most.
+        return {"entry": _entry_details(entry)}
 
     if coordinator.is_lock:
         info = coordinator.sysinfo
@@ -96,9 +119,7 @@ async def async_get_config_entry_diagnostics(
         }
 
     return {
-        "entry": {
-            "model": entry.data.get("model"),
-        },
+        "entry": _entry_details(entry),
         "state": async_redact_data(
             coordinator.data or {},
             TO_REDACT,

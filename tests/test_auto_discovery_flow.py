@@ -29,7 +29,7 @@ class Vol:
 def make_flow():
     code = ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE))
     original = next(x for x in code.body if isinstance(x, ast.ClassDef) and x.name == "TPLinkLocalConfigFlow")
-    selected = ("async_step_user", "async_step_scan", "async_step_discovered", "_discovery_label")
+    selected = ("async_step_user", "async_step_scan", "async_step_discovered", "_discovery_label", "_legacy_entry_is_offline")
     cls = ast.ClassDef(
         name="TestedFlow", bases=[], keywords=[],
         body=[x for x in original.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name in selected],
@@ -41,6 +41,12 @@ def make_flow():
         "CONF_HOST": HOST,
         "CONF_SCAN_TARGET": SCAN_TARGET,
         "CONF_DISCOVERED_HOST": DISCOVERED_HOST,
+        "CONF_TRANSPORT": "transport",
+        "TRANSPORT_XOR": "xor",
+        "config_entries": types.SimpleNamespace(
+            ConfigEntry=object,
+            ConfigEntryState=types.SimpleNamespace(LOADED="loaded"),
+        ),
         "DEFAULT_DISCOVERY_TARGET": "255.255.255.255",
         "USER_SCHEMA": {},
         "vol": Vol,
@@ -108,7 +114,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_host_aborts_before_provisioning(self):
         self.flow._async_current_entries = lambda: [
             types.SimpleNamespace(
-                data={HOST:"172.20.0.79"}, unique_id="garage-lock"
+                data={HOST:"172.20.0.79","transport":"dlklap"}, unique_id="garage-lock"
             )
         ]
         result = await self.flow.async_step_user({HOST:"172.20.0.79"})

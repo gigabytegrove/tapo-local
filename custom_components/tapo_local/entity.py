@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import TPLinkLocalCoordinator
+from .transport_migration import entry_mac
 
 
 class TPLinkLocalEntity(CoordinatorEntity[TPLinkLocalCoordinator]):
@@ -28,7 +29,9 @@ class TPLinkLocalEntity(CoordinatorEntity[TPLinkLocalCoordinator]):
     @property
     def device_info(self) -> DeviceInfo:
         sysinfo = self.coordinator.sysinfo
+        mac = entry_mac(self.coordinator.entry)
         return DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
             identifiers={(DOMAIN, str(self.coordinator.entry.unique_id))},
             name=self.coordinator.entry.title,
             manufacturer="TP-Link",

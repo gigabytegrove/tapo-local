@@ -31,8 +31,8 @@
         }
       },
       "reconfigure": {
-        "title": "Change device IP address",
-        "description": "Enter the new device IP address or hostname. Tapo Local checks the same device identity and keeps the existing entry and entities. If a supported Tapo lock rejects its saved session, the integration will try to renew it using previously authorized owner credentials; renewal may briefly contact TP-Link services.",
+        "title": "Change or repair device connection",
+        "description": "Enter the new device IP address or hostname. Tapo Local checks the same device identity and keeps the existing entry and entities. If an older Kasa device no longer accepts legacy local control, submit its current address to switch it to authenticated local control (KLAP). If a supported Tapo lock rejects its saved session, the integration will try to renew it using previously authorized owner credentials; renewal may briefly contact TP-Link services.",
         "data": {
           "host": "New IP address or hostname"
         }
@@ -65,6 +65,14 @@
         "data": {
           "action": "Calibration action"
         }
+      },
+      "update_transport": {
+        "title": "Update local connection",
+        "description": "{device} at {host} no longer accepts the older local protocol and now requires authenticated local control (KLAP). Enter the TP-Link account credentials authorized for this device. Tapo Local checks that it is the same device and updates the existing entry; entities, history and automations stay as they are. Only a protocol-specific credential hash is stored, not the password.",
+        "data": {
+          "username": "TP-Link account email",
+          "password": "TP-Link account password"
+        }
       }
     },
     "error": {
@@ -73,13 +81,13 @@
       "dl100_session_missing": "No usable saved Tapo lock session was found. Reauthorize the lock with its owner account credentials to establish a new encrypted LAN session.",
       "dl100_session_invalid": "The Tapo lock session import file exists but does not contain a valid saved DLKLAP session.",
       "dl100_session_rejected": "The Tapo lock rejected the saved encrypted LAN session or returned an unexpected local response. Check that the lock is reachable and awake; retry or reauthorize the session. The existing device address was not changed.",
-      "unsupported_device": "The device responded locally, but its device family or Home Assistant platform is not supported by this Tapo Local build.",
+      "unsupported_device": "The device responded locally, but its device family is not supported by this Tapo Local build.",
       "unknown": "Unexpected error.",
       "invalid_auth": "The device rejected the supplied credentials.",
       "credentials_hash_unavailable": "The device authenticated locally, but python-kasa did not provide a reusable credential hash. Tapo Local will not store the plaintext password.",
       "dl100_auth_failed": "Tapo lock authorization failed at an unidentified step. See Home Assistant logs for the precise stage; existing configuration remains unchanged.",
       "invalid_host": "Enter a valid IP address or hostname, without a URL, port, or path.",
-      "device_identity_unavailable": "This entry has no verifiable device identity. The address was not changed to avoid connecting to a different device.",
+      "device_identity_unavailable": "The device did not report a stable identity (MAC address or device ID), so Tapo Local cannot confirm which physical device it is. Nothing was changed.",
       "wrong_device": "A different device responded at that address. The existing IP address was not changed.",
       "invalid_scan_target": "Enter an RFC1918 IPv4 address or CIDR from /16 to /32 (for example 172.20.0.0/16), or 255.255.255.255. Wider and public networks are blocked.",
       "scan_failed": "The network scan failed. Check Home Assistant networking and try manual IP setup.",
@@ -92,13 +100,20 @@
       "dl100_control_key_account_mismatch": "Tapo lock control-key rejected (15033). TP-Link reports an owner-account or handshake challenge mismatch. Use the lock's original Tapo owner account, not a shared account. If this lock already exists in Tapo Local, keep its existing session and use Reconfigure instead of adding it again.",
       "dl100_no_unconfigured_locks": "This Tapo owner account has no unconfigured supported Tapo locks available. Existing locks are excluded; use their current integration entries.",
       "experimental_identity_unverified": "The experimental lock could not be uniquely matched to the owner account using its device ID or MAC address. No session was started.",
-      "calibration_read_failed": "The observed bolt state was not consistent. Check its physical position and retry, or skip calibration."
+      "calibration_read_failed": "The observed bolt state was not consistent. Check its physical position and retry, or skip calibration.",
+      "unsupported_transport": "The device is reachable and its family is supported, but it does not currently offer a local protocol Tapo Local can use. Its legacy interface (TCP 9999) did not answer and it did not advertise KLAP or AES. Restart the device and try again; if this continues, include this message in a bug report."
     },
     "abort": {
       "already_configured": "This Tapo/Kasa device is already added. Open the existing integration entry to manage or reconfigure it; adding a second entry can invalidate the Tapo lock session.",
       "no_devices_found": "No devices are available from this scan; restart setup to try again.",
       "scan_not_started": "No scan is currently running. Restart the integration setup to scan again.",
-      "experimental_identity_unverified": "The experimental lock identity could not be verified."
+      "experimental_identity_unverified": "The experimental lock identity could not be verified.",
+      "connection_updated": "This device was already added. Its connection settings were verified and updated; existing entities were kept.",
+      "cannot_connect": "Tapo Local could not verify the device at this address. Existing entries were not changed.",
+      "unique_id_mismatch": "A different device responded at that address. The existing entry was not changed.",
+      "reauth_successful": "The device connection was updated.",
+      "reconfigure_successful": "The device connection was updated.",
+      "already_in_progress": "Setup for this device is already in progress."
     },
     "progress": {
       "scanning": "Scanning the requested network for Tapo/Kasa devices"

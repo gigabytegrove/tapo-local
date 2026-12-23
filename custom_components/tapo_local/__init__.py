@@ -23,6 +23,7 @@ from .const import (
     CONF_HTTPS,
     CONF_HTTP_PORT,
     CONF_LOGIN_VERSION,
+    CONF_MAC,
     CONF_SESSION,
     CONF_TRANSPORT,
     DL100_SESSION_STORE_VERSION,
@@ -35,6 +36,13 @@ from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .const import is_experimental_lock_model
 from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id
 from .lock_calibration import experimental_control_allowed
+from .transport_migration import (
+    async_recover_legacy_entry,
+    clear_attempts,
+    device_label,
+    entry_mac,
+    format_mac,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -259,7 +267,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             device = KasaLocalDevice(entry.data[CONF_HOST])
 
     coordinator = TPLinkLocalCoordinator(hass, entry, device)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady:
+        if is_dl100:
+            raise
+        await device.async_disconnect()
+        if not await async_recover_legacy_entry(hass, entry):
+            raise
+        # The same entry now has verified KLAP settings; set it up with them.
+        return await async_setup_entry(hass, entry)
+
+    if not is_dl100:
+        observed_mac = format_mac(device.mac)
+        expected_mac = entry_mac(entry)
+        if observed_mac and expected_mac and observed_mac != expected_mac:
+            # DHCP can hand a device's old address to another Kasa device.
+            await device.async_disconnect()
+            raise ConfigEntryNotReady(
+                f"{device_label(entry)}: a different device now answers at "
+                f"{entry.data[CONF_HOST]}. Use Reconfigure to enter this "
+                "device's current address"
+            )
+        clear_attempts(hass, entry)
+        mac = observed_mac or expected_mac
+        if mac and entry.data.get(CONF_MAC) != mac:
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_MAC: mac}
+            )
 
     if entry.data.get(CONF_TRANSPORT) == TRANSPORT_SMART:
         await credential_store.async_save(

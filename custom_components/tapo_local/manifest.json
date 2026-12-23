@@ -8,6 +8,11 @@
   "dependencies": [
     "network"
   ],
+  "dhcp": [
+    {
+      "registered_devices": true
+    }
+  ],
   "documentation": "https://github.com/gigabytegrove/tapo-local",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/gigabytegrove/tapo-local/issues",
@@ -17,5 +22,5 @@
   "requirements": [
     "python-kasa>=0.11.0.1,<0.14.0"
   ],
-  "version": "0.8.2"
+  "version": "0.8.3"
 }

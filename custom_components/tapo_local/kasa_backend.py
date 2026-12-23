@@ -203,6 +203,16 @@ class KasaLocalDevice:
         return self._device
 
     @property
+    def mac(self) -> str | None:
+        """Return the connected device's MAC address."""
+        if self._device is None:
+            return None
+        try:
+            return str(self._device.mac)
+        except (KasaException, AttributeError, KeyError, ValueError):
+            return None
+
+    @property
     def features(self) -> Mapping[str, Feature]:
         """Expose the complete python-kasa feature map for the connected device."""
         if self._device is None:
@@ -298,6 +308,7 @@ class KasaLocalDevice:
                 "model": device.model,
                 "alias": device.alias,
                 "device_id": device.device_id,
+                "mac": self.mac,
                 "device_type": device.device_type.name,
                 "sysinfo": sysinfo,
                 "has_pir": self.has_pir,

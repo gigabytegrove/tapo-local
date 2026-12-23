@@ -120,6 +120,10 @@ If your router changes a device's IP address, you do **not** have to remove it f
 
 This is also the right way to move an existing supported lock to a new address. Your existing entities and automations should keep their identities because you are editing the same entry, not starting over.
 
+### An older Kasa plug or strip stopped connecting
+
+Some Kasa devices, such as the HS300, can stop accepting the older local protocol and keep only authenticated local control (KLAP). Do not delete the entry. Tapo Local updates it automatically if another of your devices already uses the same authorization. Otherwise, follow the prompt under **Settings → Devices & services**, or select **Reconfigure** and submit the device's current address, then enter your TP-Link account credentials. Your entities and automations are kept.
+
 ### Why are there several sections on the integration page?
 
 Home Assistant shows **one entry for each device** because that is how Tapo Local currently saves device configurations. For example, three switches and a lock appear under the same Tapo Local integration, but each has its own entry section. **This is expected in the current version.** Combining them would require a separate tested migration; deleting entries to make the page tidier could break entity history and lock sessions.

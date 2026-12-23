@@ -30,6 +30,7 @@ from .const import (
     CONF_HTTPS,
     CONF_HTTP_PORT,
     CONF_LOGIN_VERSION,
+    CONF_MAC,
     CONF_POLL_INTERVAL,
     CONF_AUTO_RECOVERY,
     CONF_RECOVERY_NETWORK,
@@ -45,7 +46,6 @@ from .const import (
     MIN_POLL_INTERVAL,
     SUPPORTED_LEGACY_DEVICE_TYPES,
     SUPPORTED_SMART_DEVICE_TYPES,
-    SUPPORTED_SMART_FAMILIES,
     TRANSPORT_DLKLAP,
     TRANSPORT_SMART,
     TRANSPORT_XOR,
@@ -56,9 +56,24 @@ from .const import (
     lock_base_model,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
-from .discovery import async_targeted_tdp_discovery
+from .discovery import (
+    DISCOVERY_SUPPORTED,
+    async_targeted_tdp_discovery,
+    classify_discovery,
+    smart_connection_from_discovery,
+)
 from .network_scan import async_scan_selected_networks, validate_discovery_target
 from .lock_recovery import validate_recovery_network
+from .transport_migration import (
+    STATUS_UNREACHABLE,
+    async_check_transport,
+    async_load_credentials_hash,
+    async_prepare_smart_data,
+    device_label,
+    entry_mac,
+    format_mac,
+    same_device,
+)
 from .lock_identity import (
     CONF_LOCK_IDENTITY_MAC,
     extract_mac,
@@ -111,49 +126,6 @@ def _valid_reconfigure_host(host: str) -> bool:
         except ValueError:
             return False
     return True
-
-
-def _smart_connection_from_discovery(
-    discovery: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Return an explicit supported SMART connection from targeted TDP data."""
-    family = str(discovery.get("device_type") or "")
-    if family not in SUPPORTED_SMART_FAMILIES:
-        return None
-
-    scheme = discovery.get("mgt_encrypt_schm")
-    if not isinstance(scheme, dict):
-        return None
-
-    encryption = str(scheme.get("encrypt_type") or "").upper()
-    if encryption not in {"AES", "KLAP"}:
-        return None
-
-    login_version = scheme.get("lv")
-    if login_version not in (None, ""):
-        try:
-            login_version = int(login_version)
-        except (TypeError, ValueError):
-            return None
-    else:
-        login_version = None
-
-    http_port = scheme.get("http_port")
-    if http_port not in (None, ""):
-        try:
-            http_port = int(http_port)
-        except (TypeError, ValueError):
-            return None
-    else:
-        http_port = None
-
-    return {
-        "device_family": family,
-        "encryption_type": encryption,
-        "login_version": login_version,
-        "https": bool(scheme.get("is_support_https", False)),
-        "http_port": http_port,
-    }
 
 
 def _read_session_import(path: str) -> dict[str, Any]:
@@ -257,6 +229,8 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._dl100_owner_credentials: dict[str, str] | None = None
         self._dl100_owner_candidates: dict[str, str] = {}
         self._pending_smart: dict[str, Any] | None = None
+        self._pending_transport_host: str | None = None
+        self._pending_transport_entry_id: str | None = None
         self._discovered: dict[str, dict[str, str]] = {}
         self._scan_task: asyncio.Task[list[dict[str, str]]] | None = None
         self._scan_error: str | None = None
@@ -305,10 +279,23 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # Do not start a new DLKLAP handshake for an already registered
             # device. Cloud provisioning can invalidate its usable local
             # session. Reconfigure the existing entry instead.
-            if any(
-                str(entry.data.get(CONF_HOST) or "").strip() == host
-                for entry in self._async_current_entries()
-            ):
+            configured = next(
+                (
+                    entry
+                    for entry in self._async_current_entries()
+                    if str(entry.data.get(CONF_HOST) or "").strip() == host
+                ),
+                None,
+            )
+            if configured is not None:
+                # A legacy entry that cannot connect may only need its
+                # transport updated, so re-adding it repairs it in place.
+                if self._legacy_entry_is_offline(configured):
+                    check = await async_check_transport(host, entry_mac(configured))
+                    if check.status == DISCOVERY_SUPPORTED:
+                        return await self._async_start_transport_update(
+                            configured, host
+                        )
                 return self.async_abort(reason="already_configured")
 
             # If an authorized DL100 session import explicitly belongs to this
@@ -427,7 +414,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             }
                             return await self.async_step_dl100_credentials()
 
-                        smart_connection = _smart_connection_from_discovery(
+                        smart_connection = smart_connection_from_discovery(
                             discovery
                         )
                         if smart_connection is not None:
@@ -439,7 +426,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             }
                             return await self.async_step_smart_credentials()
 
-                        errors["base"] = "unsupported_device"
+                        errors["base"] = classify_discovery(discovery)
+                        _LOGGER.warning(
+                            "Device at %s answered discovery but cannot be added "
+                            "(%s): model=%s family=%s",
+                            host, errors["base"], model, dtype,
+                        )
                     else:
                         errors["base"] = "cannot_connect"
                 else:
@@ -447,21 +439,27 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     device_type = str(info.get("device_type") or "")
                     if device_type not in SUPPORTED_LEGACY_DEVICE_TYPES:
                         errors["base"] = "unsupported_device"
+                    elif not info.get("device_id"):
+                        # An IP address is not an identity: it can be reassigned.
+                        errors["base"] = "device_identity_unavailable"
                     else:
-                        unique_id = str(info.get("device_id") or host)
-                        await self.async_set_unique_id(unique_id)
+                        await self.async_set_unique_id(str(info["device_id"]))
                         self._abort_if_unique_id_configured(
                             updates={CONF_HOST: host}
                         )
 
+                        data = {
+                            CONF_HOST: host,
+                            "model": model,
+                            "device_type": device_type,
+                            CONF_TRANSPORT: TRANSPORT_XOR,
+                        }
+                        mac = format_mac(info.get("mac"))
+                        if mac:
+                            data[CONF_MAC] = mac
                         return self.async_create_entry(
                             title=str(info.get("alias") or model),
-                            data={
-                                CONF_HOST: host,
-                                "model": model,
-                                "device_type": device_type,
-                                CONF_TRANSPORT: TRANSPORT_XOR,
-                            },
+                            data=data,
                         )
 
         return self.async_show_form(
@@ -623,16 +621,41 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "unsupported_device"
                 elif not credentials_hash:
                     errors["base"] = "credentials_hash_unavailable"
+                elif not (info.get("device_id") or pending.get("device_id")):
+                    errors["base"] = "device_identity_unavailable"
                 else:
                     unique_id = str(
-                        info.get("device_id")
-                        or pending.get("device_id")
-                        or pending["host"]
+                        info.get("device_id") or pending.get("device_id")
                     )
-                    await self.async_set_unique_id(unique_id)
-                    self._abort_if_unique_id_configured(
-                        updates={CONF_HOST: pending["host"]}
+                    # A pending repair prompt for this device must not block it.
+                    await self.async_set_unique_id(
+                        unique_id, raise_on_progress=False
                     )
+                    existing = next(
+                        (
+                            entry
+                            for entry in self._async_current_entries()
+                            if entry.data.get(CONF_TRANSPORT) != TRANSPORT_DLKLAP
+                            and same_device(entry, info)
+                        ),
+                        None,
+                    )
+                    if existing is not None:
+                        # Same physical device: keep its entry and entities,
+                        # and update how it is reached.
+                        return self.async_update_reload_and_abort(
+                            existing,
+                            data=await async_prepare_smart_data(
+                                self.hass,
+                                existing,
+                                pending["host"],
+                                pending,
+                                info,
+                                str(credentials_hash),
+                            ),
+                            reason="connection_updated",
+                        )
+                    self._abort_if_unique_id_configured()
 
                     data = {
                         CONF_HOST: pending["host"],
@@ -648,6 +671,9 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         data[CONF_LOGIN_VERSION] = pending["login_version"]
                     if pending.get("http_port") is not None:
                         data[CONF_HTTP_PORT] = pending["http_port"]
+                    mac = format_mac(info.get("mac"))
+                    if mac:
+                        data[CONF_MAC] = mac
 
                     return self.async_create_entry(
                         title=str(
@@ -663,6 +689,186 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="smart_credentials",
             data_schema=SMART_CREDENTIALS_SCHEMA,
             errors=errors,
+        )
+
+    @staticmethod
+    def _legacy_entry_is_offline(entry: config_entries.ConfigEntry) -> bool:
+        """Return whether an XOR entry currently has no working connection."""
+        if entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) != TRANSPORT_XOR:
+            return False
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
+            return True
+        return not entry.runtime_data.last_update_success
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Repair an entry whose device now requires local authentication."""
+        entry = self._get_reauth_entry()
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
+            return self.async_abort(reason="cannot_connect")
+        return await self._async_start_transport_update(entry, entry.data[CONF_HOST])
+
+    async def _async_start_transport_update(
+        self, entry: config_entries.ConfigEntry, host: str
+    ) -> ConfigFlowResult:
+        """Ask for the account that authorizes this device locally."""
+        self._pending_transport_host = host
+        self._pending_transport_entry_id = entry.entry_id
+        return await self.async_step_update_transport()
+
+    async def async_step_update_transport(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Verify the same device over KLAP, then update its existing entry."""
+        host = self._pending_transport_host
+        entry = self.hass.config_entries.async_get_entry(
+            self._pending_transport_entry_id or ""
+        )
+        if not host or entry is None:
+            return self.async_abort(reason="cannot_connect")
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            check = await async_check_transport(host, entry_mac(entry))
+            connection = check.connection
+            if (
+                check.status == STATUS_UNREACHABLE
+                and entry.data.get(CONF_TRANSPORT) == TRANSPORT_SMART
+            ):
+                # Discovery is optional when the protocol is already known.
+                connection = {
+                    "device_family": entry.data[CONF_DEVICE_FAMILY],
+                    "encryption_type": entry.data[CONF_ENCRYPTION_TYPE],
+                    "login_version": entry.data.get(CONF_LOGIN_VERSION),
+                    "https": bool(entry.data.get(CONF_HTTPS, False)),
+                    "http_port": entry.data.get(CONF_HTTP_PORT),
+                }
+            try:
+                await async_ensure_kasa(self.hass)
+            except TPLinkLocalDependencyError:
+                errors["base"] = "dependency_unavailable"
+            else:
+                if connection is None:
+                    errors["base"] = check.status
+
+            if not errors:
+                kasa_module = await async_import_module(
+                    self.hass, f"{__package__}.kasa_backend"
+                )
+                backend = kasa_module.KasaLocalDevice(
+                    host,
+                    **connection,
+                    username=str(user_input[CONF_USERNAME]).strip(),
+                    password=user_input[CONF_PASSWORD],
+                )
+                try:
+                    info = await backend.async_probe()
+                except kasa_module.TPLinkLocalAuthenticationError:
+                    errors["base"] = "invalid_auth"
+                except kasa_module.TPLinkLocalBackendError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception(
+                        "Unexpected local verification failure for %s",
+                        device_label(entry),
+                    )
+                    errors["base"] = "unknown"
+                else:
+                    if not same_device(entry, info):
+                        errors["base"] = "wrong_device"
+                    elif not info.get("credentials_hash"):
+                        errors["base"] = "credentials_hash_unavailable"
+                    else:
+                        return self.async_update_reload_and_abort(
+                            entry,
+                            data=await async_prepare_smart_data(
+                                self.hass,
+                                entry,
+                                host,
+                                connection,
+                                info,
+                                str(info["credentials_hash"]),
+                            ),
+                            reason="connection_updated",
+                        )
+
+        return self.async_show_form(
+            step_id="update_transport",
+            data_schema=SMART_CREDENTIALS_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "device": device_label(entry),
+                "host": host,
+            },
+        )
+
+    async def async_step_dhcp(self, discovery_info: Any) -> ConfigFlowResult:
+        """Follow an already added device to a new DHCP address.
+
+        A DHCP packet is only a hint. The address changes after the device
+        there proves its identity, or advertises this device's MAC over KLAP
+        so that setup can verify it before any control is possible.
+        """
+        mac = format_mac(discovery_info.macaddress)
+        host = str(discovery_info.ip)
+        entry = next(
+            (
+                item
+                for item in self._async_current_entries()
+                if mac is not None and entry_mac(item) == mac
+            ),
+            None,
+        )
+        if entry is None:
+            return self.async_abort(reason="no_devices_found")
+        if entry.data.get(CONF_HOST) == host or (
+            entry.state is config_entries.ConfigEntryState.LOADED
+            and entry.runtime_data.last_update_success
+        ):
+            return self.async_abort(reason="already_configured")
+        try:
+            ipaddress.ip_address(str(entry.data.get(CONF_HOST)))
+        except ValueError:
+            # A hostname chosen by the user already follows DHCP changes.
+            return self.async_abort(reason="already_configured")
+        await self.async_set_unique_id(entry.unique_id)
+
+        try:
+            await async_ensure_kasa(self.hass)
+        except TPLinkLocalDependencyError:
+            return self.async_abort(reason="cannot_connect")
+        kasa_module = await async_import_module(
+            self.hass, f"{__package__}.kasa_backend"
+        )
+        kwargs: dict[str, Any] = {}
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_SMART:
+            kwargs = {
+                "device_family": entry.data[CONF_DEVICE_FAMILY],
+                "encryption_type": entry.data[CONF_ENCRYPTION_TYPE],
+                "login_version": entry.data.get(CONF_LOGIN_VERSION),
+                "https": bool(entry.data.get(CONF_HTTPS, False)),
+                "http_port": entry.data.get(CONF_HTTP_PORT),
+                "credentials_hash": await async_load_credentials_hash(
+                    self.hass, entry
+                ),
+            }
+        try:
+            info = await kasa_module.KasaLocalDevice(host, **kwargs).async_probe()
+        except kasa_module.TPLinkLocalBackendError:
+            verified = (
+                entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) == TRANSPORT_XOR
+                and (await async_check_transport(host, mac)).status
+                == DISCOVERY_SUPPORTED
+            )
+        else:
+            verified = same_device(entry, info)
+        if not verified:
+            return self.async_abort(reason="cannot_connect")
+        _LOGGER.info("%s moved to %s", device_label(entry), host)
+        return self.async_update_reload_and_abort(
+            entry, data_updates={CONF_HOST: host}, reason="connection_updated"
         )
 
     async def async_step_dl100_credentials(
@@ -1337,7 +1543,9 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             host = str(user_input[CONF_HOST]).strip()
             if not _valid_reconfigure_host(host):
                 errors[CONF_HOST] = "invalid_host"
-            elif host == entry.data[CONF_HOST]:
+            elif host == entry.data[CONF_HOST] and not self._legacy_entry_is_offline(
+                entry
+            ):
                 # No network availability is needed to leave the address alone.
                 return self.async_update_reload_and_abort(
                     entry,
@@ -1490,6 +1698,15 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             errors["base"] = "invalid_auth"
                         except TPLinkLocalBackendError:
                             errors["base"] = "cannot_connect"
+                            if entry.data.get(CONF_TRANSPORT) != TRANSPORT_SMART:
+                                check = await async_check_transport(
+                                    host, entry_mac(entry)
+                                )
+                                if check.status == DISCOVERY_SUPPORTED:
+                                    return await self._async_start_transport_update(
+                                        entry, host
+                                    )
+                                errors["base"] = check.status
                         except Exception:
                             _LOGGER.exception(
                                 "Unexpected device address verification error for %s",
@@ -1501,7 +1718,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             if not observed_id:
                                 errors["base"] = "device_identity_unavailable"
                             else:
-                                await self.async_set_unique_id(observed_id)
+                                await self.async_set_unique_id(
+                                    entry.unique_id
+                                    if same_device(entry, info)
+                                    else observed_id,
+                                    raise_on_progress=False,
+                                )
                                 self._abort_if_unique_id_mismatch()
                                 return self.async_update_reload_and_abort(
                                     entry, data_updates={CONF_HOST: host}
