@@ -78,14 +78,14 @@ def format_mac(value: Any) -> str | None:
 
 
 def entry_mac(entry: ConfigEntry) -> str | None:
-    """Return the MAC a plug, switch or light entry is bound to.
+    """Return the MAC an entry is bound to.
 
     Entries created before 0.8.3 have no stored MAC, but python-kasa has always
-    used the MAC as the unique ID of IOT-family devices. Locks keep their
-    identity in private storage and are never handled here.
+    used the MAC as the unique ID of IOT-family devices. A lock's unique ID is
+    its account device ID, so only a MAC learned from the lock counts.
     """
     if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
-        return None
+        return format_mac(entry.data.get(CONF_MAC))
     return format_mac(entry.data.get(CONF_MAC)) or format_mac(entry.unique_id)
 
 

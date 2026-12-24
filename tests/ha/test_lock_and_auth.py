@@ -64,9 +64,16 @@ class Lock:
 @pytest.fixture
 def lock():
     fake = Lock()
-    with patch.object(
-        dlklap_backend.DLKLAPLocalDevice, "_post_sync",
-        lambda device, body, seq: fake.post(device, body, seq),
+    with (
+        patch.object(
+            dlklap_backend.DLKLAPLocalDevice, "_post_sync",
+            lambda device, body, seq: fake.post(device, body, seq),
+        ),
+        patch("custom_components.tapo_local.async_targeted_tdp_discovery", return_value=None),
+        patch(
+            "custom_components.tapo_local.lock_recovery.async_scan_local_devices",
+            return_value=[],
+        ),
     ):
         yield fake
 

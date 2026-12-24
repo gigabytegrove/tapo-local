@@ -24,6 +24,7 @@ from .const import (
     is_experimental_dlklap_discovery,
 )
 from .discovery import _build_tdp_packet
+from .lock_identity import extract_mac, normalize_mac
 
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_DISCOVERY_TARGET = "255.255.255.255"
@@ -112,13 +113,17 @@ def _candidate_from_packet(
                 return None
             if not model:
                 return None
-            return {
+            candidate = {
                 "host": host,
                 "model": model,
                 "alias": str(identity.get("nickname") or identity.get("alias") or model),
                 "device_id": str(identity.get("device_id") or identity.get("deviceId") or ""),
                 "device_type": family,
             }
+            mac = normalize_mac(extract_mac(identity))
+            if family == "SMART.TAPOLOCK" and mac:
+                candidate["mac"] = mac
+            return candidate
         if source_port != 9999:
             return None
         for raw in (payload, payload[4:] if len(payload) > 4 else b""):

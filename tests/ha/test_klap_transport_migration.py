@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import json
 import types
+from unittest.mock import AsyncMock
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
+from custom_components.tapo_local.kasa_backend import TPLinkLocalBackendError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from hs300_simulator import DEVICE_ID, HOST, MAC, PASSWORD, USERNAME, auth_hash
@@ -250,6 +252,38 @@ async def test_dhcp_address_change_is_followed(hass, strip, legacy_open):
     await hass.async_block_till_done()
     assert entry.data["host"] == HOST
     assert entry.data["transport"] == ("xor" if legacy_open else "smart")
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_dhcp_change_before_the_next_poll_is_followed(hass, strip):
+    await strip.start_xor()
+    entry = legacy_entry(hass)
+    await setup(hass, entry)
+    assert entry.runtime_data.last_update_success
+    old = entry.runtime_data.device.host
+    packet = types.SimpleNamespace(
+        ip="127.0.0.2", hostname="hs300", macaddress=MAC.replace(":", "").lower()
+    )
+
+    async def start_flow():
+        return await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "dhcp"}, data=packet
+        )
+
+    # The old address still answers, so an unproven notice changes nothing.
+    assert (await start_flow())["reason"] == "already_configured"
+    assert entry.data["host"] == old
+
+    # It moved, and no poll has failed yet: check the old address, then follow.
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "host": "192.0.2.10"}
+    )
+    coordinator = entry.runtime_data
+    coordinator.device.get_state = AsyncMock(side_effect=TPLinkLocalBackendError("gone"))
+    packet.ip = HOST
+    assert (await start_flow())["reason"] == "connection_updated"
+    await hass.async_block_till_done()
+    assert entry.data["host"] == HOST
     assert entry.state is ConfigEntryState.LOADED
 
 

@@ -180,9 +180,9 @@ Normal lock control is available after calibration. Corrected beta.3 DL110 contr
 
 DL100, DL105, DL110 and DL130 automatically attempt signed local access-record reads. Recognized responses expose available access methods, user labels, timestamps, recent history and access events. The candidate protocol still needs hardware confirmation. Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
 
-## Experimental automatic lock address recovery
+## Locks that change IP address
 
-DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP recovery in Configure. This feature is experimental and disabled by default. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md).
+Tapo Local follows a lock to its new address by its MAC. This is on by default, and the address changes only after the same lock proves its identity. See [when a lock's IP address changes](docs/LOCK_ADDRESS_RECOVERY.md). A reserved address in your router avoids the change altogether.
 
 ## Development and releases
 
