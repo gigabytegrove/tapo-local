@@ -1,0 +1,218 @@
+"""Lock storage, reauthentication and energy metadata in a real Home Assistant."""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.components.light import LightEntityFeature
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.tapo_local import dlklap_auth, dlklap_backend, light, sensor
+from custom_components.tapo_local.coordinator import TPLinkLocalCoordinator
+from custom_components.tapo_local.kasa_backend import TPLinkLocalAuthenticationError
+from custom_components.tapo_local.lock_session_store import SAVE_INTERVAL_SECONDS
+
+DOMAIN = "tapo_local"
+LOGIN = {"username": "owner@example.com", "password": "new-password"}
+
+
+def session(seq=100, seed=b"L"):
+    return {
+        "local_seed": base64.b64encode(seed * 16).decode(),
+        "remote_seed": base64.b64encode(b"R" * 16).decode(),
+        "lmk": base64.b64encode(b"M" * 32).decode(),
+        "seq": seq,
+        "cookie": "TP_SESSIONID=test",
+    }
+
+
+class Lock:
+    """A signing lock that can also reject its session."""
+
+    rejecting = False
+
+    def post(self, device, _body, _seq):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        if self.rejecting:
+            return 403, b""
+        current = device._session
+        seq = current.seq.to_bytes(4, "big")
+        payload = {"result": {"responses": [
+            {"error_code": 0, "result": {"lock_status": 0, "battery": 80}}
+        ]}}
+        enc = Cipher(
+            algorithms.AES(current.lsk), modes.CBC(current.ivb + seq)
+        ).encryptor()
+        body = enc.update(
+            dlklap_backend._pad(json.dumps(payload).encode())
+        ) + enc.finalize()
+        return 200, dlklap_backend._sha256(current.ldk, seq, body) + body
+
+
+@pytest.fixture
+def lock():
+    fake = Lock()
+    with patch.object(
+        dlklap_backend.DLKLAPLocalDevice, "_post_sync",
+        lambda device, body, seq: fake.post(device, body, seq),
+    ):
+        yield fake
+
+
+@pytest.fixture
+async def entry(hass, lock):
+    item = MockConfigEntry(
+        domain=DOMAIN, version=4, title="Front door", unique_id="lock-device-id",
+        data={
+            "host": "192.0.2.10", "model": "DL100", "transport": "dlklap",
+            "device_type": "SMART.TAPOLOCK", "session": session(),
+            "cloud_username": "owner@example.com", "cloud_password": "old-password",
+            "terminal_uuid": "UUID", "dl100_device_id": "lock-device-id",
+        },
+    )
+    item.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(item.entry_id)
+    await hass.async_block_till_done()
+    return item
+
+
+def saved(hass_storage, entry):
+    return hass_storage[f"{DOMAIN}.dl100_session.{entry.entry_id}"]["data"]
+
+
+async def test_polls_do_not_write_until_the_interval_or_unload(
+    hass, hass_storage, entry
+):
+    coordinator = entry.runtime_data
+    store = coordinator.session_store._store
+    with patch.object(store, "async_save", wraps=store.async_save) as save:
+        for _ in range(20):
+            await coordinator.async_refresh()
+        assert save.await_count == 0
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=SAVE_INTERVAL_SECONDS + 1)
+        )
+        await hass.async_block_till_done()
+        assert save.await_count == 1
+    await coordinator.async_refresh()
+    seq = coordinator.device.export_session()["seq"]
+    assert saved(hass_storage, entry)["session"]["seq"] < seq
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert saved(hass_storage, entry)["session"]["seq"] == seq
+    assert saved(hass_storage, entry)["response_signatures_verified"] is True
+
+
+async def test_unload_does_not_overwrite_a_newer_session(hass, hass_storage, entry):
+    coordinator = entry.runtime_data
+    fresh = {**saved(hass_storage, entry), "session": session(5, b"N")}
+    await coordinator.session_store._store.async_save(fresh)
+    await coordinator.async_refresh()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert saved(hass_storage, entry)["session"] == session(5, b"N")
+
+
+async def test_removing_the_lock_deletes_saved_credentials(hass, hass_storage, entry):
+    assert saved(hass_storage, entry)["cloud_password"] == "old-password"
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"{DOMAIN}.dl100_session.{entry.entry_id}" not in hass_storage
+
+
+async def test_refused_password_prompts_once_and_can_be_fixed(
+    hass, hass_storage, entry, lock
+):
+    lock.rejecting = True
+    refused = dlklap_auth.DLKLAPProvisioningError(
+        "login failed", stage="cloud_login", code=-20601
+    )
+    with patch.object(dlklap_auth, "_cloud_login", side_effect=refused) as login:
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        for _ in range(10):
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+            await hass.async_block_till_done()
+        assert login.call_count == 1
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["step_id"] for flow in flows] == ["reconfigure_dl100_credentials"]
+
+    lock.rejecting = False
+    renewed = {
+        "session": session(1, b"N"), "terminal_uuid": "UUID",
+        "device_id": "lock-device-id",
+    }
+    with patch.object(dlklap_auth, "establish_session", return_value=renewed):
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], LOGIN
+        )
+        await hass.async_block_till_done()
+    assert result["type"] == "abort"
+    assert result["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.last_update_success
+    assert saved(hass_storage, entry)["cloud_password"] == "new-password"
+    assert saved(hass_storage, entry)["session"]["local_seed"] == (
+        renewed["session"]["local_seed"]
+    )
+
+
+async def test_plug_prompts_only_after_repeated_refusals(hass):
+    item = MockConfigEntry(
+        domain=DOMAIN, version=4, unique_id="AA:BB:CC:DD:EE:01",
+        data={"host": "192.0.2.20", "model": "P110", "transport": "smart"},
+    )
+    item.add_to_hass(hass)
+    device = SimpleNamespace(
+        get_state=AsyncMock(side_effect=TPLinkLocalAuthenticationError("refused")),
+        has_pir=False,
+    )
+    coordinator = TPLinkLocalCoordinator(hass, item, device)
+    coordinator._last_good_data = {"sysinfo": {}}
+    for expected in (0, 0, 1):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert len(flows) == expected
+
+
+@pytest.mark.parametrize(("feature_id", "unit", "device_class", "state_class"), [
+    ("current_consumption", "W", SensorDeviceClass.POWER, SensorStateClass.MEASUREMENT),
+    ("consumption_today", "kWh", SensorDeviceClass.ENERGY,
+     SensorStateClass.TOTAL_INCREASING),
+    ("consumption_total", "kWh", SensorDeviceClass.ENERGY,
+     SensorStateClass.TOTAL_INCREASING),
+    ("voltage", "V", SensorDeviceClass.VOLTAGE, SensorStateClass.MEASUREMENT),
+])
+def test_energy_metadata(feature_id, unit, device_class, state_class):
+    from kasa import Feature
+
+    feature = SimpleNamespace(
+        name=feature_id, unit=unit, icon=None, category=Feature.Category.Primary
+    )
+    device = SimpleNamespace(
+        get_feature=lambda _: feature, feature_value=lambda _: 1.5
+    )
+    coordinator = SimpleNamespace(
+        device=device, entry=SimpleNamespace(unique_id="plug")
+    )
+    entity = sensor.TPLinkFeatureSensor(coordinator, feature_id)
+    assert entity.device_class is device_class
+    assert entity.state_class is state_class
+
+
+def test_lights_accept_transitions():
+    entity = light.TPLinkKasaLight(
+        SimpleNamespace(entry=SimpleNamespace(unique_id="bulb"))
+    )
+    assert entity.supported_features == LightEntityFeature.TRANSITION

@@ -19,6 +19,7 @@ CONF_CLOUD_USERNAME = "cloud_username"
 CONF_CLOUD_PASSWORD = "cloud_password"
 CONF_TERMINAL_UUID = "terminal_uuid"
 CONF_DL100_DEVICE_ID = "dl100_device_id"
+CONF_SIGNATURES_VERIFIED = "response_signatures_verified"
 
 TRANSPORT_XOR = "xor"
 TRANSPORT_SMART = "smart"

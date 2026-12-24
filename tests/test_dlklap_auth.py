@@ -48,6 +48,35 @@ class DL100ProvisioningTests(unittest.TestCase):
             self.assertFalse(auth._wake_lock("172.20.0.100"))
 
 
+    def test_control_key_request_is_pinned_to_tplink_ca(self):
+        context = auth._tls_context(auth.TPLINK_CA_FILE)
+        self.assertEqual(context.verify_mode, auth.ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        roots = context.get_ca_certs()
+        self.assertEqual(len(roots), 1)
+        self.assertEqual(roots[0]["subject"], ((("commonName", "tp-link-CA"),),))
+        source = Path(auth.__file__).read_text()
+        self.assertEqual(source.count("ca_file=TPLINK_CA_FILE"), 1)
+
+    def test_replaced_ca_file_is_refused(self):
+        with patch.object(auth, "TPLINK_CA_SHA256", "0" * 64):
+            with self.assertRaises(auth.DLKLAPProvisioningError):
+                auth._tls_context(auth.TPLINK_CA_FILE)
+
+    def test_only_account_refusals_count_as_credential_errors(self):
+        def login(code):
+            body = auth.json.dumps({"error_code": code}).encode()
+            with patch.object(auth, "_request", return_value=(200, {}, body)):
+                try:
+                    with auth._provision_stage("cloud_login"):
+                        auth._cloud_login("owner", "secret", "uuid")
+                except auth.DLKLAPProvisioningError as exc:
+                    return exc
+        self.assertTrue(auth.is_credential_error(login(-20601)))
+        self.assertFalse(auth.is_credential_error(login(-20104)))
+        self.assertFalse(auth.is_credential_error(OSError("offline")))
+        self.assertNotIn("secret", str(login(-20601)))
+
     def test_control_key_15033_is_safe_and_actionable(self):
         with self.assertRaises(auth.DLKLAPProvisioningError) as caught:
             auth._parse_control_key_response(

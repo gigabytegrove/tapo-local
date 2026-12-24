@@ -2,6 +2,37 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.8.4
+
+This release strengthens lock security, asks you to sign in again when your TP-Link password changes, and makes energy readings usable in the Energy dashboard.
+
+### Security
+
+- The request that obtains a lock's control key now verifies TP-Link's certificate. Earlier versions did not, so someone able to intercept that connection could have read your account token and the lock's key. TP-Link uses its own private certificate authority for this service; Tapo Local now includes that one certificate and trusts it only there.
+- Once a lock has sent a correctly signed reply, unsigned or altered replies from it are refused, including after a restart. Previously only experimental locks were checked.
+- Removing a device now deletes its saved TP-Link credentials and local session.
+
+### Fixed
+
+- When TP-Link refuses the saved account, Home Assistant asks you to sign in again. Locks no longer retry a refused password on every poll, which could lock your account. Plugs, switches and lights that use authenticated local control also ask again.
+- After any other failed lock renewal, Tapo Local waits 1 to 15 minutes before trying TP-Link again.
+- Lock polling no longer writes to disk twice per poll. Progress is saved at most every 15 minutes, and always when Home Assistant stops or the entry unloads.
+- A truncated reply from a lock is treated as a missed poll instead of an unexpected error.
+- Power, energy, voltage and current sensors now have the correct type, so energy sensors can be selected in the Energy dashboard.
+- Light transitions requested by automations are now passed to the light. Some Tapo lights ignore them.
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. No device needs to be removed or added again, and entity IDs do not change. Home Assistant may show a one-time notice that the state class of an energy sensor changed; follow its prompt.
+
+If you removed a lock in an earlier version, its saved credentials may still be in your configuration folder as `.storage/tapo_local.dl100_session.*`. Delete files there that do not belong to a lock you still use, with Home Assistant stopped.
+
+### Known limitations
+
+- The certificate check was tested against TP-Link's live service. The other lock changes were tested with simulated locks and still need confirmation on physical locks.
+- If a DL100 or DL130 never sends a correctly signed reply, it keeps working as before and one warning is logged. Please report it.
+- After a power failure, a lock may need one automatic renewal through TP-Link's service.
+
 ## 0.8.3
 
 This release restores Kasa plugs and power strips, such as the HS300, that stop accepting the older local protocol and keep only authenticated local control (KLAP). Existing entries are repaired in place, so you do not need to remove and re-add the device.

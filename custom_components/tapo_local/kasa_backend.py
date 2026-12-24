@@ -21,14 +21,14 @@ from kasa.deviceconfig import (
 from kasa.exceptions import AuthenticationError, KasaException
 from kasa.interfaces.light import LightState
 
-from .errors import TPLinkLocalRuntimeError
+from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 
 
 class TPLinkLocalBackendError(TPLinkLocalRuntimeError):
     """Base error from the python-kasa backend."""
 
 
-class TPLinkLocalAuthenticationError(TPLinkLocalBackendError):
+class TPLinkLocalAuthenticationError(TPLinkLocalBackendError, TPLinkLocalAuthError):
     """The device rejected the supplied local authentication material."""
 
 

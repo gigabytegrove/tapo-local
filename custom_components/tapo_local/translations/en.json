@@ -38,7 +38,7 @@
         }
       },
       "reconfigure_dl100_credentials": {
-        "title": "Reauthorize Tapo lock at the new address",
+        "title": "Reauthorize Tapo lock",
         "description": "The saved Tapo lock LAN session was rejected or is missing. Enter the TP-Link/Tapo owner credentials authorized for this lock to obtain a fresh encrypted LAN session. Account verification may briefly use TP-Link services. The current IP and existing saved session remain unchanged if authorization or local verification fails.",
         "data": {
           "username": "TP-Link/Tapo owner account email",

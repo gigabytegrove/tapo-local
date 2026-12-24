@@ -706,7 +706,9 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Repair an entry whose device now requires local authentication."""
         entry = self._get_reauth_entry()
         if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
-            return self.async_abort(reason="cannot_connect")
+            self._pending_dl100_reconfigure_host = entry.data[CONF_HOST]
+            self._pending_dl100_reconfigure_entry_id = entry.entry_id
+            return await self.async_step_reconfigure_dl100_credentials()
         return await self._async_start_transport_update(entry, entry.data[CONF_HOST])
 
     async def _async_start_transport_update(
@@ -1412,8 +1414,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Renew a DL100 LAN session at the proposed address, then reload."""
-        entry = self._get_reconfigure_entry()
+        """Renew a lock's LAN session, then reload its existing entry."""
+        entry = (
+            self._get_reauth_entry()
+            if self.source == config_entries.SOURCE_REAUTH
+            else self._get_reconfigure_entry()
+        )
         host = self._pending_dl100_reconfigure_host
         if (
             not host
@@ -1568,6 +1574,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     private=True,
                     atomic_writes=True,
                 )
+                # Storage trails the running lock, so catch up before reusing it.
+                running = getattr(entry, "runtime_data", None)
+                if getattr(running, "session_store", None) is not None:
+                    await running.session_store.async_flush()
                 stored = await store.async_load()
                 private_data = dict(stored) if isinstance(stored, dict) else {}
                 session = private_data.get(CONF_SESSION) or entry.data.get(CONF_SESSION)

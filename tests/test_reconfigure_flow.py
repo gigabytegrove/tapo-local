@@ -302,6 +302,7 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
             "config_entries": types.SimpleNamespace(
                 ConfigEntry=object,
                 ConfigEntryState=types.SimpleNamespace(LOADED="loaded"),
+                SOURCE_REAUTH="reauth",
             ),
             "DISCOVERY_SUPPORTED": "supported",
             "async_check_transport": fake_check_transport,
@@ -314,6 +315,7 @@ class ReconfigureFlowTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(_extract_real_reconfigure_method(), str(SOURCE), "exec"), ns)
         self.flow = ns["RealReconfigureFlow"]()
         self.flow.hass = FakeHass()
+        self.flow.source = "reconfigure"
         self.flow._get_reconfigure_entry = lambda: testcase.entry
 
         async def set_id(device_id, *, raise_on_progress=True):
