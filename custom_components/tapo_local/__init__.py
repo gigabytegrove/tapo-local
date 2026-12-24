@@ -8,11 +8,17 @@ from functools import partial
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_AUTO_RECOVERY,
     CONF_CREDENTIALS_HASH,
     CONF_CLOUD_PASSWORD,
     CONF_CLOUD_USERNAME,
@@ -33,8 +39,9 @@ from .const import (
     TRANSPORT_SMART,
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
-from .const import is_experimental_lock_model
-from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id
+from .const import is_experimental_lock_model, lock_base_model
+from .discovery import async_targeted_tdp_discovery
+from .lock_identity import CONF_LOCK_IDENTITY_MAC, extract_mac, stable_id
 from .errors import TPLinkLocalAuthError
 from .lock_calibration import experimental_control_allowed
 from .lock_session_store import LockSessionStore, lock_store
@@ -89,6 +96,16 @@ async def async_migrate_entry(
     # destructive data transformation.
     if entry.version < 4:
         hass.config_entries.async_update_entry(entry, version=4)
+
+    # Before 0.8.5 the options form saved address recovery as off whenever any
+    # option was changed. It is now on unless it is turned off again.
+    if entry.minor_version < 2:
+        options = dict(entry.options)
+        if options.get(CONF_AUTO_RECOVERY) is False:
+            options.pop(CONF_AUTO_RECOVERY)
+        hass.config_entries.async_update_entry(
+            entry, options=options, minor_version=2
+        )
 
     _LOGGER.debug(
         "Migration of Tapo Local entry %s to version %s.%s successful",
@@ -160,7 +177,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 return
             session_store.async_note_progress(state)
 
-        async def _refresh_dl100_session() -> dict:
+        async def _refresh_dl100_session(host: str | None = None) -> dict:
             if is_experimental_lock_model(entry.data.get("model")):
                 if stable_id(device_id) != stable_id(entry.unique_id) or not stable_id(device_id):
                     raise RuntimeError(
@@ -175,7 +192,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 provisioned = await hass.async_add_executor_job(
                     partial(
                         establish_session,
-                        entry.data[CONF_HOST],
+                        host or entry.data[CONF_HOST],
                         str(username),
                         str(password),
                         terminal_uuid=str(terminal_uuid) if terminal_uuid else None,
@@ -283,6 +300,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             device = KasaLocalDevice(entry.data[CONF_HOST])
 
     coordinator = TPLinkLocalCoordinator(hass, entry, device)
+    if is_dl100:
+        known_mac = entry_mac(entry) or format_mac(
+            private_data.get(CONF_LOCK_IDENTITY_MAC)
+        )
+        if known_mac:
+            _remember_lock_mac(hass, entry, known_mac)
+        elif username and password and device_id:
+            async def _lookup_mac() -> str | None:
+                locks = await hass.async_add_executor_job(
+                    auth_module.list_owned_dlklap_devices, str(username), str(password)
+                )
+                mac = next(
+                    (
+                        format_mac(lock.get("mac"))
+                        for lock in locks
+                        if lock["device_id"] == device_id
+                    ),
+                    None,
+                )
+                if mac:
+                    _remember_lock_mac(hass, entry, mac)
+                return mac
+
+            coordinator.set_mac_lookup(_lookup_mac)
     try:
         await coordinator.async_config_entry_first_refresh()
     except ConfigEntryNotReady:
@@ -347,12 +388,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             }
             hass.config_entries.async_update_entry(entry, data=new_data)
 
+        reported_mac = format_mac(extract_mac(coordinator.sysinfo))
+        if entry_mac(entry) is None and reported_mac:
+            _remember_lock_mac(hass, entry, reported_mac)
+
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     if hasattr(device, "async_disconnect"):
         entry.async_on_unload(device.async_disconnect)
+    if is_dl100 and entry_mac(entry) is None:
+        entry.async_create_background_task(
+            hass, _async_learn_lock_mac(hass, entry), f"{DOMAIN} lock MAC"
+        )
     return True
+
+
+def _remember_lock_mac(hass: HomeAssistant, entry: ConfigEntry, mac: str) -> None:
+    """Bind a lock to its MAC so Home Assistant reports its address changes."""
+    if entry.data.get(CONF_MAC) != mac:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_MAC: mac}
+        )
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        connection = (dr.CONNECTION_NETWORK_MAC, mac)
+        if connection in device.connections:
+            continue
+        try:
+            registry.async_update_device(
+                device.id, new_connections={*device.connections, connection}
+            )
+        except HomeAssistantError:
+            # Another integration already owns this connection. Home Assistant
+            # adds it to the lock the next time its entities are set up.
+            _LOGGER.debug("%s shares its MAC with another device", entry.title)
+
+
+async def _async_learn_lock_mac(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Ask a working lock for its MAC once. Entries before 0.8.5 lack it."""
+    host = entry.data[CONF_HOST]
+    discovery = await async_targeted_tdp_discovery(host)
+    mac = format_mac(extract_mac(discovery)) if discovery else None
+    if (
+        mac is None
+        or lock_base_model(discovery.get("device_model"))
+        != lock_base_model(entry.data.get("model"))
+        or entry.data[CONF_HOST] != host
+        or not entry.runtime_data.last_update_success
+    ):
+        _LOGGER.debug("%s did not report its MAC address", entry.title)
+        return
+    _remember_lock_mac(hass, entry, mac)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

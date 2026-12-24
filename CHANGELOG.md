@@ -2,6 +2,39 @@
 
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
+## 0.8.5
+
+Tapo locks now follow their own MAC address when your router gives them a new IP, the way plugs and switches already could.
+
+### Fixed
+
+- Locks never told Home Assistant their MAC address, so it had nothing to follow after an IP change, and the lock stayed unavailable until you entered the new address by hand. Tapo Local now saves each lock's MAC and uses it to find the lock.
+- Home Assistant's notice that a device received a new address was handled only for plugs, switches and lights. Locks now use it too.
+- Searching the network for a lock that stopped answering was off by default, and it needed a match that some locks never report. It is now on by default. It also works for locks that were already offline when you installed this update, when several locks moved at once, and when two locks swapped addresses.
+- A lock that receives another device's old address, or loses its own to another device, is now searched for instead of only reporting a session error.
+- A plug, switch or light that moved before its next poll could miss Home Assistant's only notice of the new address. The old address is now checked first, and then the new one.
+
+### Security
+
+- A new address is only a hint. Nothing changes until the lock answers correctly under its own saved keys. If a lock with the matching MAC or device ID has lost its session, Tapo Local can authorize it again; TP-Link issues that key for that one lock only. Lock and unlock commands are never sent to an address that has not been proven.
+
+### Changed
+
+- **Find the lock when its IP address changes** is turned on once for existing locks. Earlier versions saved it as off whenever you changed any other option. To keep it off, turn it off again in the lock's options after updating.
+- The search covers at most 256 addresses. It repeats after 5 minutes, then less often, up to once an hour while a lock stays offline.
+
+### Upgrade notes
+
+Update and restart Home Assistant. Do not remove or add locks again; entity names, history and automations are kept. A lock that is already offline because its address changed is searched for at startup.
+
+If a lock's MAC cannot be read locally and its saved session does not identify it, Tapo Local signs in to TP-Link with the account you already saved to look up the MAC.
+
+### Known limitations
+
+- Tested with simulated locks. Confirmation on physical locks is pending.
+- A lock without power cannot be found. A battery level shown for an offline lock is its last report.
+- DL105 and DL110 must also confirm their identity in a signed reply, and are not authorized again automatically at a new address.
+
 ## 0.8.4
 
 This release strengthens lock security, asks you to sign in again when your TP-Link password changes, and makes energy readings usable in the Energy dashboard.

@@ -63,7 +63,7 @@ from .discovery import (
     smart_connection_from_discovery,
 )
 from .network_scan import async_scan_selected_networks, validate_discovery_target
-from .lock_recovery import validate_recovery_network
+from .lock_recovery import note_address_hint, validate_recovery_network
 from .transport_migration import (
     STATUS_UNREACHABLE,
     async_check_transport,
@@ -223,6 +223,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a TP-Link Local config flow."""
 
     VERSION = 4
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._pending_dl100: dict[str, Any] | None = None
@@ -825,16 +826,28 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         if entry is None:
             return self.async_abort(reason="no_devices_found")
-        if entry.data.get(CONF_HOST) == host or (
-            entry.state is config_entries.ConfigEntryState.LOADED
-            and entry.runtime_data.last_update_success
-        ):
+        if entry.data.get(CONF_HOST) == host:
             return self.async_abort(reason="already_configured")
         try:
             ipaddress.ip_address(str(entry.data.get(CONF_HOST)))
         except ValueError:
             # A hostname chosen by the user already follows DHCP changes.
             return self.async_abort(reason="already_configured")
+        loaded = entry.state is config_entries.ConfigEntryState.LOADED
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
+            # The lock's own connection code proves the new address.
+            note_address_hint(self.hass, entry.entry_id, host)
+            if not loaded:
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            elif not entry.runtime_data.last_update_success:
+                await entry.runtime_data.async_request_refresh()
+            return self.async_abort(reason="already_configured")
+        if loaded:
+            # Home Assistant reports a new address once, often before the next
+            # poll has noticed that the old one stopped answering.
+            await entry.runtime_data.async_refresh()
+            if entry.runtime_data.last_update_success:
+                return self.async_abort(reason="already_configured")
         await self.async_set_unique_id(entry.unique_id)
 
         try:
@@ -1822,7 +1835,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         if can_recover:
             fields.update({
                 vol.Required(
-                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, False))
+                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, True))
                 ): bool,
                 vol.Optional(
                     CONF_RECOVERY_NETWORK, default=str(values.get(CONF_RECOVERY_NETWORK, ""))

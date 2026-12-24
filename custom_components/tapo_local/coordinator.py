@@ -21,7 +21,7 @@ from .const import (
     TRANSPORT_DLKLAP,
     TRANSPORT_XOR,
 )
-from .dlklap_backend import DLKLAPConnectionError
+from .dlklap_backend import DLKLAPConnectionError, DLKLAPSessionError
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
 from .const import lock_base_model
@@ -98,6 +98,11 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._consecutive_connection_failures == 0
         )
 
+    def set_mac_lookup(self, lookup: Any) -> None:
+        """Let address recovery ask the owner account for an unknown MAC."""
+        if self._address_recovery is not None:
+            self._address_recovery.mac_lookup = lookup
+
     async def _async_check_legacy_transport(self) -> None:
         """Reload a running XOR entry once its device offers only KLAP.
 
@@ -171,7 +176,17 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) from exc
             raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
         except TPLinkLocalRuntimeError as exc:
-            if self.is_lock:
+            if not self.is_lock:
+                await self._async_check_legacy_transport()
+                raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
+            # Another device may have received this lock's old address.
+            recovered = (
+                await self._address_recovery.try_recover(self.device)
+                if self._address_recovery is not None
+                and isinstance(exc, DLKLAPSessionError)
+                else None
+            )
+            if recovered is None:
                 _LOGGER.error(
                     "DLKLAP lock %s protocol/session poll failed; device is being "
                     "marked unavailable: %s",
@@ -179,8 +194,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     exc,
                 )
                 raise UpdateFailed(str(exc)) from exc
-            await self._async_check_legacy_transport()
-            raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
+            data = recovered
 
         if self.is_lock and self._consecutive_connection_failures:
             _LOGGER.info(

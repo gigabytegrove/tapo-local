@@ -181,7 +181,7 @@ def extract_session_state(value: dict[str, Any]) -> dict[str, Any]:
 
 
 SessionSaver = Callable[[dict[str, Any]], Awaitable[None]]
-SessionRefresher = Callable[[], Awaitable[dict[str, Any]]]
+SessionRefresher = Callable[..., Awaitable[dict[str, Any]]]
 
 
 class DLKLAPLocalDevice:
@@ -306,7 +306,7 @@ class DLKLAPLocalDevice:
                 self.model,
             )
 
-    async def _refresh_session(self, reason: str) -> None:
+    async def _refresh_session(self, reason: str, host: str | None = None) -> None:
         if self._session_refresher is None:
             raise DLKLAPSessionError(reason)
         if monotonic() < self._renewal_not_before:
@@ -316,7 +316,9 @@ class DLKLAPLocalDevice:
             self.host,
         )
         try:
-            state = await self._session_refresher()
+            state = await (
+                self._session_refresher(host) if host else self._session_refresher()
+            )
             self._session = DLKLAPLocalSession.from_state(state)
             await self._persist_session()
         except DLKLAPAuthError:
@@ -465,6 +467,17 @@ class DLKLAPLocalDevice:
 
             raise DLKLAPSessionError("DLKLAP session retry exhausted")
 
+    def _relocation_candidate(self, host: str) -> DLKLAPLocalDevice:
+        """Return a read-only connection for proving a new address."""
+        candidate = DLKLAPLocalDevice(
+            host, session_state=self.export_session(),
+            timeout=self.timeout, model=self.model,
+            signatures_verified=self.signatures_verified,
+        )
+        candidate._read_only = True
+        candidate._require_response_signature = is_experimental_lock_model(self.model)
+        return candidate
+
     async def async_relocate(
         self,
         host: str,
@@ -472,11 +485,15 @@ class DLKLAPLocalDevice:
         expected_id: str,
         can_commit: Callable[[], bool],
         commit_host: Callable[[], None],
+        renew: bool = False,
     ) -> dict[str, Any] | None:
-        """Verify a rediscovered lock using only its existing session.
+        """Prove that this lock answers at a new address, then adopt it.
 
-        No cloud authorization, write commands, or session replay during
-        relocation. Require signed replies and exact identity before adoption.
+        Only this lock can answer under its saved session keys, so a readable
+        reply is proof. With renew, a lock that advertised the expected MAC or
+        ID but no longer knows the session may be authorized again. TP-Link
+        issues that key for this lock's device ID only, so another device
+        cannot complete it. No command is ever sent to an unproven address.
         """
         if not expected_id or host == self.host:
             return None
@@ -488,14 +505,20 @@ class DLKLAPLocalDevice:
         async with self._request_lock:
             if not can_commit():
                 return None
-            candidate = DLKLAPLocalDevice(
-                host, session_state=self.export_session(),
-                timeout=self.timeout, model=self.model,
-            )
-            candidate._read_only = True
-            candidate._require_response_signature = True
+            experimental = is_experimental_lock_model(self.model)
+            candidate = self._relocation_candidate(host)
             try:
-                state = await candidate.get_state()
+                try:
+                    state = await candidate.get_state()
+                except DLKLAPSessionError:
+                    if not renew or experimental or self._session_refresher is None:
+                        raise
+                    await self._refresh_session(
+                        "The lock answers at a new address without its saved session",
+                        host,
+                    )
+                    candidate = self._relocation_candidate(host)
+                    state = await candidate.get_state()
                 if is_experimental_lock_model(self.model):
                     info = state["sysinfo"]
                     records = [info]
@@ -515,6 +538,14 @@ class DLKLAPLocalDevice:
                                 info[key] = flattened[key]
                     elif not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
                         return None
+            except DLKLAPAuthError:
+                _LOGGER.warning(
+                    "%s answers at %s, but TP-Link refused the saved account. "
+                    "Use Reconfigure on its entry to sign in again",
+                    self.model,
+                    host,
+                )
+                return None
             except DLKLAPLocalError:
                 _LOGGER.debug("Address recovery saved-session verification failed")
                 return None
@@ -526,8 +557,16 @@ class DLKLAPLocalDevice:
             info = state["sysinfo"]
             observed = [info[key] for key in ("device_id", "deviceId") if info.get(key)]
             if (
-                not observed
-                or any(not isinstance(value, str) or value != expected_id for value in observed)
+                (
+                    experimental
+                    and (
+                        not observed
+                        or any(
+                            not isinstance(value, str) or value != expected_id
+                            for value in observed
+                        )
+                    )
+                )
                 or lock_base_model(info.get("model")) != lock_base_model(self.model)
                 or type(info.get("lock_status")) is not int
                 or not can_commit()
@@ -537,6 +576,7 @@ class DLKLAPLocalDevice:
             # Candidate is the same authenticated device. Its sequence is now
             # authoritative. Persist before changing the configured address.
             self._session = candidate._session
+            self.signatures_verified = candidate.signatures_verified
             try:
                 await self._persist_session()
             except Exception as exc:

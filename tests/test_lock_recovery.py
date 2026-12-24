@@ -38,29 +38,50 @@ def advertised(host="172.20.0.99", identity="stable-lock-id", model="DL100(US)")
 
 
 class CandidateTests(unittest.TestCase):
-    def select(self, candidates, occupied=()):
-        return recovery.select_candidate(
+    MAC = "AABBCC000001"
+
+    def rank(self, candidates, occupied=(), mac=None, others=()):
+        return recovery.rank_candidates(
             candidates, network="172.20.0.0/24", expected_id="stable-lock-id",
-            model="DL100", old_host="172.20.0.100", occupied_hosts=set(occupied),
+            expected_mac=mac, model="DL100", old_host="172.20.0.100",
+            occupied_hosts=set(occupied), other_identities=set(others),
         )
 
     def test_exact_match_and_duplicate_packet(self):
-        self.assertEqual(self.select([advertised(), advertised()]), "172.20.0.99")
+        self.assertEqual(self.rank([advertised(), advertised()]), (["172.20.0.99"], True))
 
-    def test_wrong_or_missing_identity_model_or_scope(self):
+    def test_saved_mac_identifies_a_lock_whose_id_has_another_format(self):
+        moved = {**advertised(identity="local-id"), "mac": "AA-BB-CC-00-00-01"}
+        neighbour = {**advertised(host="172.20.0.98", identity="x"), "mac": "AABBCC000002"}
+        self.assertEqual(self.rank([neighbour, moved], mac=self.MAC), (["172.20.0.99"], True))
+        self.assertEqual(self.rank([neighbour], mac=self.MAC), ([], False))
+
+    def test_unknown_locks_must_prove_themselves(self):
+        found = [advertised(identity="b", host="172.20.0.120"), advertised(identity="a")]
+        self.assertEqual(self.rank(found), (["172.20.0.99", "172.20.0.120"], False))
+        self.assertEqual(self.rank(found, others=["a"]), (["172.20.0.120"], False))
+        self.assertEqual(len(self.rank(
+            [advertised(identity=str(n), host=f"172.20.0.{n}") for n in range(1, 20)]
+        )[0]), recovery.MAX_UNIDENTIFIED)
+
+    def test_wrong_model_type_or_scope(self):
         for item in (
-            advertised(identity=""), advertised(identity="different"),
             advertised(model="DL130"), advertised(host="172.21.0.99"),
             advertised(host="172.20.0.255"), advertised(host="172.20.0.0"),
+            {**advertised(), "device_type": "SMART.TAPOPLUG"},
         ):
             with self.subTest(item=item):
-                self.assertIsNone(self.select([item]))
+                self.assertEqual(self.rank([item]), ([], False))
 
     def test_ambiguous_or_occupied_or_old_address(self):
-        self.assertIsNone(self.select([advertised(), advertised(host="172.20.0.98")]))
-        self.assertIsNone(self.select([advertised()], ["172.20.0.99"]))
-        self.assertIsNone(self.select([advertised(host="172.20.0.100")]))
-        self.assertIsNone(self.select([advertised(), advertised(host="172.20.0.100")]))
+        for found, occupied in (
+            ([advertised(), advertised(host="172.20.0.98")], ()),
+            ([advertised()], ["172.20.0.99"]),
+            ([advertised(host="172.20.0.100")], ()),
+            ([advertised(), advertised(host="172.20.0.100")], ()),
+        ):
+            with self.subTest(found=found):
+                self.assertEqual(self.rank(found, occupied), ([], True))
 
     def test_ip_fallback_is_not_persistent_identity(self):
         self.assertFalse(recovery.stable_identity("172.20.0.10"))
@@ -129,10 +150,55 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.refresher.assert_not_awaited()
         self.assertFalse(device.read_only)
 
-    async def test_rejected_signature_and_missing_or_wrong_identity(self):
-        for signed, identity in ((False, "stable-lock-id"), (True, ""), (True, "other")):
+    async def test_session_keys_prove_the_lock_whatever_id_format_it_reports(self):
+        for identity in ("", "local-format-id"):
+            with self.subTest(identity=identity):
+                device = self.make_device()
+                commits = []
+                with patch.object(
+                    backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
+                    side_effect=lambda dev, body, seq: self.post(dev, body, seq, identity=identity),
+                ):
+                    self.assertIsNotNone(await device.async_relocate(
+                        "172.20.0.99", expected_id="stable-lock-id",
+                        can_commit=lambda: True, commit_host=lambda: commits.append(1),
+                    ))
+                self.assertEqual(commits, [1])
+                self.assertTrue(device.signatures_verified)
+
+    async def test_lock_with_a_new_session_is_authorized_at_the_new_address(self):
+        device = self.make_device()
+        fresh = {**saved_session(), "lmk": base64.b64encode(b"N" * 32).decode(), "seq": 7}
+        self.refresher.side_effect = lambda host: self.assertEqual(host, "172.20.0.99") or fresh
+        def post(dev, body, seq):
+            return (403, b"") if dev._session.lmk == b"M" * 32 else self.post(dev, body, seq)
+        for renew, moved in ((False, False), (True, True)):
+            with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True, side_effect=post):
+                state = await device.async_relocate(
+                    "172.20.0.99", expected_id="stable-lock-id",
+                    can_commit=lambda: True, commit_host=lambda: None, renew=renew,
+                )
+            self.assertEqual(state is not None, moved)
+        self.refresher.assert_awaited_once()
+        self.assertEqual(device._session.lmk, b"N" * 32)
+
+    async def test_refused_authorization_keeps_the_old_address(self):
+        for error in (backend.DLKLAPAuthError("refused"), RuntimeError("15033")):
+            with self.subTest(error=error):
+                device = self.make_device()
+                self.refresher.side_effect = error
+                with patch.object(backend.DLKLAPLocalDevice, "_post_sync", return_value=(403, b"")):
+                    self.assertIsNone(await device.async_relocate(
+                        "172.20.0.99", expected_id="stable-lock-id", can_commit=lambda: True,
+                        commit_host=lambda: self.fail("unexpected move"), renew=True,
+                    ))
+                self.assertEqual(device.host, "172.20.0.100")
+
+    async def test_unsigned_reply_from_a_lock_known_to_sign(self):
+        for signed, identity in ((False, "stable-lock-id"),):
             with self.subTest(signed=signed, identity=identity):
                 device = self.make_device()
+                device.signatures_verified = True
                 with patch.object(
                     backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
                     side_effect=lambda dev, body, seq: self.post(dev, body, seq, signed=signed, identity=identity),
@@ -198,7 +264,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
 class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.entry = types.SimpleNamespace(
-            entry_id="entry-1", unique_id="stable-lock-id",
+            entry_id="entry-1", unique_id="stable-lock-id", title="Front door",
             data={"host": "172.20.0.100", "model": "DL100"},
             options={"auto_recovery": True, "recovery_network": "172.20.0.0/24"},
         )
@@ -220,7 +286,7 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service = recovery.LockAddressRecovery(self.hass, self.entry)
 
     async def test_opt_in_scan_and_single_update(self):
-        async def relocate(host, *, expected_id, can_commit, commit_host):
+        async def relocate(host, *, expected_id, can_commit, commit_host, renew):
             self.assertEqual(expected_id, self.entry.unique_id)
             self.assertTrue(can_commit())
             commit_host()
@@ -241,15 +307,69 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await self.service.try_recover(self.device))
             scanner.assert_not_awaited()
         self.entry.options["auto_recovery"] = True
-        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=[advertised(), advertised(host="172.20.0.98")])):
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=[advertised(), advertised(host="172.20.0.98")])) as scanner:
             self.assertIsNone(await self.service.try_recover(self.device))
+            self.assertIsNone(await self.service.try_recover(self.device))
+            scanner.assert_awaited_once()
         self.device.async_relocate.assert_not_awaited()
         self.assertEqual(self.updates, [])
 
-    async def test_routed_subnet_not_inferred(self):
-        self.entry.options["recovery_network"] = ""
-        with patch.object(recovery, "async_detect_local_targets", new=AsyncMock(return_value=["192.168.0.0/24", "172.20.0.0/16"])):
-            self.assertIsNone(await self.service._network("172.20.0.100"))
+    async def test_search_is_on_by_default_and_never_covers_a_large_network(self):
+        self.entry.options.clear()
+        with (
+            patch.object(recovery, "async_detect_local_targets", new=AsyncMock(return_value=["192.168.0.0/24", "172.20.0.0/16"])),
+            patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=[])) as scanner,
+        ):
+            self.assertIsNone(await self.service.try_recover(self.device))
+        self.assertEqual(scanner.await_count, recovery.SCAN_PASSES)
+        self.assertEqual({call.args for call in scanner.await_args_list}, {("172.20.0.0/24",)})
+
+    async def test_reported_address_is_tried_even_when_the_search_is_off(self):
+        self.entry.options["auto_recovery"] = False
+        self.device.async_relocate.return_value = {"sysinfo": {}}
+        recovery.note_address_hint(self.hass, "entry-1", "172.21.0.5")
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock()) as scanner:
+            self.assertIsNotNone(await self.service.try_recover(self.device))
+            scanner.assert_not_awaited()
+        self.assertEqual(self.device.async_relocate.await_args.args, ("172.21.0.5",))
+        self.assertTrue(self.device.async_relocate.await_args.kwargs["renew"])
+
+    async def test_wrong_hint_is_dropped_and_renewal_is_rate_limited(self):
+        self.entry.options["auto_recovery"] = False
+        self.device.async_relocate.return_value = None
+        recovery.note_address_hint(self.hass, "entry-1", "172.20.0.5")
+        for _ in range(8):
+            self.assertIsNone(await self.service.try_recover(self.device))
+        calls = self.device.async_relocate.await_args_list
+        self.assertEqual(len(calls), recovery.MAX_HINT_ATTEMPTS)
+        self.assertEqual([call.kwargs["renew"] for call in calls], [True] + [False] * 4)
+
+    async def test_account_mac_identifies_a_lock_that_lost_its_session(self):
+        found = [
+            {**advertised(identity="x", host="172.20.0.98"), "mac": "AABBCC000002"},
+            {**advertised(identity="y"), "mac": "AABBCC000001"},
+        ]
+        async def lookup():
+            self.entry.data = {**self.entry.data, "mac": "aa:bb:cc:00:00:01"}
+            return "aa:bb:cc:00:00:01"
+        self.service.mac_lookup = AsyncMock(side_effect=lookup)
+        self.device.async_relocate.side_effect = [None, None, {"sysinfo": {}}]
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=found)):
+            self.assertIsNotNone(await self.service.try_recover(self.device))
+        calls = self.device.async_relocate.await_args_list
+        self.assertEqual([call.args[0] for call in calls], ["172.20.0.98", "172.20.0.99", "172.20.0.99"])
+        self.assertEqual([call.kwargs["renew"] for call in calls], [False, False, True])
+
+    async def test_offline_neighbour_does_not_reserve_its_old_address(self):
+        neighbour = types.SimpleNamespace(
+            entry_id="entry-2", unique_id="other", data={"host": "172.20.0.99"},
+            state=types.SimpleNamespace(value="setup_retry"), runtime_data=None,
+        )
+        self.entries.append(neighbour)
+        self.assertEqual(self.service._occupied_hosts(), set())
+        neighbour.state.value = "loaded"
+        neighbour.runtime_data = types.SimpleNamespace(last_update_success=True)
+        self.assertEqual(self.service._occupied_hosts(), {"172.20.0.99"})
 
     async def test_automatic_scan_uses_real_matching_adapter(self):
         self.entry.options["recovery_network"] = ""
@@ -292,6 +412,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.UpdateFailed = UpdateFailed
         namespace = {
             "Any": object, "DLKLAPConnectionError": backend.DLKLAPConnectionError,
+            "DLKLAPSessionError": backend.DLKLAPSessionError,
             "TPLinkLocalRuntimeError": backend.TPLinkLocalRuntimeError,
             "TPLinkLocalAuthError": backend.TPLinkLocalAuthError,
             "UpdateFailed": UpdateFailed, "deepcopy": copy.deepcopy,
@@ -360,12 +481,17 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator._last_good_data, result)
         self.coordinator._address_recovery.try_recover.assert_awaited_once()
 
-    async def test_session_error_does_not_trigger_address_scan(self):
-        self.coordinator.device.get_state.side_effect = backend.DLKLAPSessionError("fixture session error")
+    async def test_another_device_at_the_old_address_starts_a_search(self):
+        self.coordinator.device.get_state.side_effect = backend.DLKLAPSessionError("fixture")
+        self.assert_recovered_state(await self.poll(self.coordinator))
+        self.coordinator._address_recovery.try_recover.return_value = None
+        with self.assertRaises(self.UpdateFailed):
+            await self.poll(self.coordinator)
+        self.coordinator._address_recovery.try_recover.reset_mock()
+        self.coordinator.device.get_state.side_effect = backend.DLKLAPLocalError("fixture")
         with self.assertRaises(self.UpdateFailed):
             await self.poll(self.coordinator)
         self.coordinator._address_recovery.try_recover.assert_not_awaited()
-
 
 if __name__ == "__main__":
     unittest.main()
