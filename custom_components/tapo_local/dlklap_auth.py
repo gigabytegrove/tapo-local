@@ -17,16 +17,25 @@ import socket
 import time
 import ssl
 import uuid
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
-
-from cryptography.hazmat.primitives import padding
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .const import is_supported_lock_model
 from .lock_identity import extract_mac
 
 SESSION_COOKIE_NAME = "TP_SESSIONID"
+
+# The control-key service uses TP-Link's private certificate authority, which no
+# operating system trusts. Trust exactly that root for exactly that service. The
+# request carries the owner's account token and returns the lock's control key,
+# so an unverified connection must never be used.
+TPLINK_CA_FILE = Path(__file__).with_name("tplink_ca.pem")
+TPLINK_CA_SHA256 = "8b54f0364e840fb010d517324725f0d30245d35b45f9be4b6e50b84f03fdec19"
+
+# Cloud login results that a retry cannot fix: unknown account, wrong password,
+# locked account, and accounts that require an extra verification step.
+CREDENTIAL_ERROR_CODES = frozenset({-20600, -20601, -20675, -20677})
 
 
 class DLKLAPProvisioningError(Exception):
@@ -42,6 +51,15 @@ class DLKLAPProvisioningError(Exception):
         super().__init__(message)
         self.stage = stage
         self.code = code
+
+
+def is_credential_error(exc: BaseException) -> bool:
+    """Return whether TP-Link refused the saved account itself."""
+    return (
+        isinstance(exc, DLKLAPProvisioningError)
+        and exc.stage == "cloud_login"
+        and exc.code in CREDENTIAL_ERROR_CODES
+    )
 
 
 @contextmanager
@@ -67,6 +85,21 @@ def _sha256(*parts: bytes) -> bytes:
     return h.digest()
 
 
+def _tls_context(ca_file: Path | None = None) -> ssl.SSLContext:
+    """Return a verifying context, optionally pinned to one private root."""
+    if ca_file is None:
+        return ssl.create_default_context()
+    pem = ca_file.read_text(encoding="ascii")
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    if digest != TPLINK_CA_SHA256:
+        raise DLKLAPProvisioningError("Bundled TP-Link certificate is not genuine")
+    context = ssl.create_default_context(cadata=pem)
+    # TP-Link's private certificates omit extensions that strict mode requires.
+    # The chain, validity dates and host name are still verified.
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
 def _request(
     scheme: str,
     host: str,
@@ -75,7 +108,7 @@ def _request(
     headers: dict[str, str] | None = None,
     body: bytes | str | None = None,
     timeout: float = 10.0,
-    verify_tls: bool = True,
+    ca_file: Path | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     payload = body.encode() if isinstance(body, str) else body
     hdrs = dict(headers or {})
@@ -83,12 +116,8 @@ def _request(
         hdrs["Content-Length"] = str(len(payload))
 
     if scheme == "https":
-        context = ssl.create_default_context()
-        if not verify_tls:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
         conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            host, timeout=timeout, context=context
+            host, timeout=timeout, context=_tls_context(ca_file)
         )
     else:
         conn = http.client.HTTPConnection(host, timeout=timeout)
@@ -148,8 +177,10 @@ def _cloud_login(
     except json.JSONDecodeError as exc:
         raise DLKLAPProvisioningError("Tapo cloud login returned invalid JSON") from exc
     if value.get("error_code") != 0:
+        code = value.get("error_code")
         raise DLKLAPProvisioningError(
-            f"Tapo cloud login failed with error_code {value.get('error_code')}"
+            f"Tapo cloud login failed with error_code {code}",
+            code=code if type(code) is int else None,
         )
     result = value.get("result")
     if not isinstance(result, dict) or not result.get("token") or result.get("accountId") is None:
@@ -374,7 +405,7 @@ def establish_session(
             },
             body=ck_body,
             timeout=timeout,
-            verify_tls=False,
+            ca_file=TPLINK_CA_FILE,
         )
         if status != 200:
             raise DLKLAPProvisioningError(f"control-key endpoint returned HTTP {status}")

@@ -8,7 +8,7 @@ from functools import partial
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.storage import Store
 
@@ -25,8 +25,8 @@ from .const import (
     CONF_LOGIN_VERSION,
     CONF_MAC,
     CONF_SESSION,
+    CONF_SIGNATURES_VERIFIED,
     CONF_TRANSPORT,
-    DL100_SESSION_STORE_VERSION,
     DOMAIN,
     KASA_CREDENTIAL_STORE_VERSION,
     TRANSPORT_DLKLAP,
@@ -35,10 +35,13 @@ from .const import (
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .const import is_experimental_lock_model
 from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id
+from .errors import TPLinkLocalAuthError
 from .lock_calibration import experimental_control_allowed
+from .lock_session_store import LockSessionStore, lock_store
 from .transport_migration import (
     async_recover_legacy_entry,
     clear_attempts,
+    credential_store as kasa_credential_store,
     device_label,
     entry_mac,
     format_mac,
@@ -124,15 +127,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         establish_session = auth_module.establish_session
 
-        store: Store[dict] = Store(
-            hass,
-            DL100_SESSION_STORE_VERSION,
-            f"{DOMAIN}.dl100_session.{entry.entry_id}",
-            private=True,
-            atomic_writes=True,
-        )
+        store = lock_store(hass, entry.entry_id)
         stored = await store.async_load()
         private_data = dict(stored) if isinstance(stored, dict) else {}
+        session_store = LockSessionStore(hass, store, private_data)
 
         # Migrate setup-time sensitive values into the private Store.
         for key in (
@@ -153,8 +151,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device_id = private_data.get(CONF_DL100_DEVICE_ID)
 
         async def _save_private_session(state: dict) -> None:
-            private_data[CONF_SESSION] = state
-            await store.async_save(private_data)
+            if device.signatures_verified and not private_data.get(
+                CONF_SIGNATURES_VERIFIED
+            ):
+                private_data[CONF_SESSION] = state
+                private_data[CONF_SIGNATURES_VERIFIED] = True
+                await session_store.async_save_now()
+                return
+            session_store.async_note_progress(state)
 
         async def _refresh_dl100_session() -> dict:
             if is_experimental_lock_model(entry.data.get("model")):
@@ -167,16 +171,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise RuntimeError(
                     "DLKLAP owner credentials are unavailable for automatic reauthentication"
                 )
-            provisioned = await hass.async_add_executor_job(
-                partial(
-                    establish_session,
-                    entry.data[CONF_HOST],
-                    str(username),
-                    str(password),
-                    terminal_uuid=str(terminal_uuid) if terminal_uuid else None,
-                    device_id=str(device_id) if device_id else None,
+            try:
+                provisioned = await hass.async_add_executor_job(
+                    partial(
+                        establish_session,
+                        entry.data[CONF_HOST],
+                        str(username),
+                        str(password),
+                        terminal_uuid=str(terminal_uuid) if terminal_uuid else None,
+                        device_id=str(device_id) if device_id else None,
+                    )
                 )
-            )
+            except auth_module.DLKLAPProvisioningError as exc:
+                if auth_module.is_credential_error(exc):
+                    raise dlklap_module.DLKLAPAuthError(
+                        "TP-Link refused the saved owner account"
+                    ) from exc
+                raise
             if is_experimental_lock_model(entry.data.get("model")):
                 if stable_id(provisioned.get("device_id")) != stable_id(device_id):
                     raise RuntimeError(
@@ -186,20 +197,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             private_data[CONF_SESSION] = provisioned["session"]
             private_data[CONF_TERMINAL_UUID] = provisioned["terminal_uuid"]
             private_data[CONF_DL100_DEVICE_ID] = provisioned["device_id"]
-            await store.async_save(private_data)
+            await session_store.async_save_now()
             return provisioned["session"]
 
         if not isinstance(session_state, dict):
             if username and password:
                 try:
                     session_state = await _refresh_dl100_session()
+                except TPLinkLocalAuthError as exc:
+                    raise ConfigEntryAuthFailed(
+                        "TP-Link refused the saved owner account"
+                    ) from exc
                 except Exception as exc:
                     raise ConfigEntryNotReady(
                         "DLKLAP automatic session provisioning failed; reauthorize the lock"
                     ) from exc
             else:
-                raise ConfigEntryNotReady(
-                    "DLKLAP session and owner credentials are missing; re-add the device"
+                raise ConfigEntryAuthFailed(
+                    "DLKLAP session and owner credentials are missing"
                 )
 
         try:
@@ -209,6 +224,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 session_saver=_save_private_session,
                 session_refresher=_refresh_dl100_session if username and password else None,
                 model=entry.data.get("model"),
+                signatures_verified=bool(private_data.get(CONF_SIGNATURES_VERIFIED)),
             )
 
             if is_experimental_lock_model(entry.data.get("model")):
@@ -277,6 +293,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise
         # The same entry now has verified KLAP settings; set it up with them.
         return await async_setup_entry(hass, entry)
+    finally:
+        # A failed setup is retried from storage, so keep it current.
+        if is_dl100 and not coordinator.last_update_success:
+            await session_store.async_flush()
 
     if not is_dl100:
         observed_mac = format_mac(device.mac)
@@ -307,7 +327,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
         private_data[CONF_SESSION] = device.export_session()
-        await store.async_save(private_data)
+        await session_store.async_save_now()
+        coordinator.session_store = session_store
 
         # Keep cloud credentials and session keys out of the normal config entry.
         sensitive_keys = {
@@ -336,5 +357,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload an entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded and entry.runtime_data.session_store is not None:
+        await entry.runtime_data.session_store.async_flush()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete saved account credentials and sessions with their device."""
+    await lock_store(hass, entry.entry_id).async_remove()
+    await kasa_credential_store(hass, entry.entry_id).async_remove()
 

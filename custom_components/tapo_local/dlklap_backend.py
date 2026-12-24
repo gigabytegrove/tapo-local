@@ -16,6 +16,7 @@ import hmac
 import http.client
 import json
 import logging
+from time import monotonic
 from typing import Any
 from urllib.parse import urlencode
 
@@ -24,11 +25,16 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .const import VERIFIED_LOCK_MODELS, lock_base_model, is_experimental_lock_model
 from .lock_identity import stable_id, normalize_mac, runtime_identity_matches
-from .errors import TPLinkLocalRuntimeError
+from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 
 SESSION_COOKIE_NAME = "TP_SESSIONID"
 
 _LOGGER = logging.getLogger(__name__)
+
+# Wait between failed cloud renewals, so an outage cannot turn every status poll
+# into another TP-Link account login.
+RENEWAL_BACKOFF_SECONDS = 60.0
+MAX_RENEWAL_BACKOFF_SECONDS = 900.0
 
 
 class DLKLAPLocalError(TPLinkLocalRuntimeError):
@@ -37,6 +43,10 @@ class DLKLAPLocalError(TPLinkLocalRuntimeError):
 
 class DLKLAPSessionError(DLKLAPLocalError):
     """Saved DLKLAP session is missing, invalid, or rejected."""
+
+
+class DLKLAPAuthError(DLKLAPSessionError, TPLinkLocalAuthError):
+    """TP-Link refused the saved owner account; new credentials are needed."""
 
 
 class DLKLAPConnectionError(DLKLAPLocalError):
@@ -186,6 +196,7 @@ class DLKLAPLocalDevice:
         session_refresher: SessionRefresher | None = None,
         timeout: float = 5.0,
         model: str | None = None,
+        signatures_verified: bool = False,
     ) -> None:
         self.host = host
         self.timeout = timeout
@@ -198,6 +209,12 @@ class DLKLAPLocalDevice:
         self._session_refresher = session_refresher
         self._request_lock = asyncio.Lock()
         self._require_response_signature = False
+        # Once this lock has proven that it signs responses, an unsigned or
+        # altered response is never accepted from it again.
+        self.signatures_verified = signatures_verified
+        self._signature_warned = False
+        self._renewal_not_before = 0.0
+        self._renewal_failures = 0
         self._experimental_command_lock = asyncio.Lock()
         self.expected_device_id: str | None = None
         self.expected_mac: str | None = None
@@ -267,9 +284,33 @@ class DLKLAPLocalDevice:
         finally:
             connection.close()
 
+    def _check_signature(self, raw: bytes, seq: int, *, required: bool) -> None:
+        """Verify a response, and remember locks that are known to sign."""
+        expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
+        if len(raw) >= 48 and hmac.compare_digest(raw[:32], expected):
+            self.signatures_verified = True
+            return
+        if required or self._require_response_signature or self.signatures_verified:
+            _LOGGER.debug("DLKLAP response signature was not verified")
+            raise DLKLAPSessionError(
+                "DLKLAP could not authenticate the response signature"
+            )
+        if not self._signature_warned:
+            self._signature_warned = True
+            _LOGGER.warning(
+                "DLKLAP lock %s (%s) has not sent a verifiable response "
+                "signature yet, so its status cannot be authenticated. Please "
+                "report this at "
+                "https://github.com/gigabytegrove/tapo-local/issues",
+                self.host,
+                self.model,
+            )
+
     async def _refresh_session(self, reason: str) -> None:
         if self._session_refresher is None:
             raise DLKLAPSessionError(reason)
+        if monotonic() < self._renewal_not_before:
+            raise DLKLAPSessionError(f"{reason}; waiting before the next renewal")
         _LOGGER.warning(
             "DLKLAP %s session rejected; establishing a fresh DLKLAP session",
             self.host,
@@ -278,10 +319,19 @@ class DLKLAPLocalDevice:
             state = await self._session_refresher()
             self._session = DLKLAPLocalSession.from_state(state)
             await self._persist_session()
+        except DLKLAPAuthError:
+            raise
         except Exception as exc:
+            self._renewal_failures += 1
+            self._renewal_not_before = monotonic() + min(
+                MAX_RENEWAL_BACKOFF_SECONDS,
+                RENEWAL_BACKOFF_SECONDS * 2 ** min(self._renewal_failures - 1, 6),
+            )
             raise DLKLAPSessionError(
                 f"{reason}; automatic reauthentication failed"
             ) from exc
+        self._renewal_failures = 0
+        self._renewal_not_before = 0.0
         _LOGGER.info("DLKLAP %s automatic DLKLAP reauthentication succeeded", self.host)
 
     async def request(
@@ -348,7 +398,7 @@ class DLKLAPLocalDevice:
 
                 try:
                     status, raw = await asyncio.to_thread(self._post_sync, body, seq)
-                except (OSError, TimeoutError) as exc:
+                except (OSError, TimeoutError, http.client.HTTPException) as exc:
                     # The sequence is uncertain after a transport failure. Keep the
                     # in-memory increment, but do not checkpoint it until a response
                     # is successfully received.
@@ -371,13 +421,7 @@ class DLKLAPLocalDevice:
                     )
 
                 try:
-                    if self._require_response_signature or require_signature:
-                        expected = _sha256(self._session.ldk, seq.to_bytes(4, "big"), raw[32:])
-                        if len(raw) < 48 or not hmac.compare_digest(raw[:32], expected):
-                            _LOGGER.debug("DLKLAP response signature was not verified")
-                            raise DLKLAPSessionError(
-                                "DLKLAP could not authenticate the response signature"
-                            )
+                    self._check_signature(raw, seq, required=require_signature)
                     decoded = self._session.decrypt(raw)
                 except DLKLAPSessionError as exc:
                     if allow_renewal and attempt == 0 and self._session_refresher is not None:
