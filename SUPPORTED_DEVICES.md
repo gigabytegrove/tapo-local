@@ -227,7 +227,7 @@ Fingerprint and palm-vein enrollment, keypad credential management and the doorb
 
 ## Tapo DLW10
 
-Experimental support (issue #29): requires explicit DLKLAP/HTTP port 80 discovery and lock-state calibration before control. Physical compatibility is pending for hardware 1.0, firmware 1.0.17 Build 260417 Rel.082002. Access-history support is not yet qualified.
+The DLW10 is supported through the shared native DLKLAP backend, including standard lock control, lock status, battery reporting and capability-dependent access records. Added in response to issue #29. Physical hardware confirmation is pending.
 
 ## Not yet advertised
 

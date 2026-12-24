@@ -12,7 +12,7 @@ from typing import Any
 
 from .dlklap_backend import DLKLAPConnectionError, DLKLAPLocalError, DLKLAPSessionError
 
-MODELS = frozenset(("DL100", "DL105", "DL110", "DL130"))
+MODELS = frozenset(("DL100", "DL105", "DL110", "DL130", "DLW10"))
 POLL_SECONDS = 120
 RETRY_SECONDS = 600
 MAX_RECORDS = 25
