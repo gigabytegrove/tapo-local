@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5
+
+- Added standard Tapo DLW10 smart lock support through the existing DLKLAP backend (#29).
+- Extended model recognition and access-record eligibility.
+- Physical DLW10 hardware confirmation remains pending.
+
 Release notes tell you what changed, what to do after updating, and what is still limited. New releases use their matching changelog section as GitHub release notes. [See all public releases](https://github.com/gigabytegrove/tapo-local/releases).
 
 ## 0.8.4
