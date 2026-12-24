@@ -225,6 +225,10 @@ Fingerprint and palm-vein enrollment, keypad credential management and the doorb
 
 0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 physical confirmation is pending. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
+## Tapo DLW10
+
+Experimental support (issue #29): requires explicit DLKLAP/HTTP port 80 discovery and lock-state calibration before control. Physical compatibility is pending for hardware 1.0, firmware 1.0.17 Build 260417 Rel.082002. Access-history support is not yet qualified.
+
 ## Not yet advertised
 
 Tapo Local intentionally does not claim first-class support for these categories yet, even where python-kasa can communicate with some models:
