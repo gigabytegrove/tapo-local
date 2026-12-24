@@ -88,6 +88,23 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+# Lets Home Assistant use these readings in the Energy dashboard.
+ENERGY_FEATURES: dict[str, tuple[SensorDeviceClass, SensorStateClass]] = {
+    "current_consumption": (SensorDeviceClass.POWER, SensorStateClass.MEASUREMENT),
+    "voltage": (SensorDeviceClass.VOLTAGE, SensorStateClass.MEASUREMENT),
+    "current": (SensorDeviceClass.CURRENT, SensorStateClass.MEASUREMENT),
+    "consumption_today": (
+        SensorDeviceClass.ENERGY, SensorStateClass.TOTAL_INCREASING
+    ),
+    "consumption_this_month": (
+        SensorDeviceClass.ENERGY, SensorStateClass.TOTAL_INCREASING
+    ),
+    "consumption_total": (
+        SensorDeviceClass.ENERGY, SensorStateClass.TOTAL_INCREASING
+    ),
+}
+
+
 class TPLinkDLKLAPBatterySensor(TPLinkLocalEntity, SensorEntity):
     """DLKLAP lock battery level."""
 
@@ -221,6 +238,11 @@ class TPLinkFeatureSensor(TPLinkKasaFeatureEntity, SensorEntity):
 
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             self._attr_state_class = SensorStateClass.MEASUREMENT
+
+        if feature_id in ENERGY_FEATURES:
+            self._attr_device_class, self._attr_state_class = ENERGY_FEATURES[
+                feature_id
+            ]
 
     @property
     def native_value(self) -> Any:

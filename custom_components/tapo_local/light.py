@@ -11,6 +11,7 @@ from homeassistant.components.light import (
     ATTR_TRANSITION,
     ColorMode,
     LightEntity,
+    LightEntityFeature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -38,6 +39,8 @@ async def async_setup_entry(
 
 class TPLinkKasaLight(TPLinkLocalEntity, LightEntity):
     """A Kasa/Tapo bulb, light strip, or dimmer."""
+
+    _attr_supported_features = LightEntityFeature.TRANSITION
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, key="light", name=None)

@@ -293,6 +293,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         namespace = {
             "Any": object, "DLKLAPConnectionError": backend.DLKLAPConnectionError,
             "TPLinkLocalRuntimeError": backend.TPLinkLocalRuntimeError,
+            "TPLinkLocalAuthError": backend.TPLinkLocalAuthError,
             "UpdateFailed": UpdateFailed, "deepcopy": copy.deepcopy,
             "_LOGGER": logging.getLogger("test_recovery_coordinator"),
             "DLKLAP_CONNECTION_GRACE_POLLS": 2,

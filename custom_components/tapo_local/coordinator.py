@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -21,11 +22,12 @@ from .const import (
     TRANSPORT_XOR,
 )
 from .dlklap_backend import DLKLAPConnectionError
-from .errors import TPLinkLocalRuntimeError
+from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
 from .const import lock_base_model
 from .lock_access import LockAccessReader, MODELS
 from .discovery import DISCOVERY_SUPPORTED
+from .lock_session_store import LockSessionStore
 from .transport_migration import async_check_transport, device_label, entry_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +37,10 @@ _LOGGER = logging.getLogger(__name__)
 # known-good state for two consecutive transport failures, then mark the device
 # unavailable on the third miss. Protocol/session failures are never masked.
 DLKLAP_CONNECTION_GRACE_POLLS = 2
+
+# A plug can refuse a valid login briefly while it restarts. Ask the owner for
+# credentials only when a working device keeps refusing them.
+AUTH_FAILURES_BEFORE_PROMPT = 3
 
 # A legacy device that stops answering may have switched to KLAP. Check after a
 # few failed polls, then only occasionally while it stays offline.
@@ -59,12 +65,14 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.has_pir = False
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
+        self._consecutive_auth_failures = 0
         self._address_recovery = LockAddressRecovery(hass, entry) if self.is_lock else None
 
         self.lock_access_reader = (
             LockAccessReader() if self.is_lock and lock_base_model(self.model) in MODELS else None
         )
         self.lock_access: dict[str, Any] = {}
+        self.session_store: LockSessionStore | None = None
 
         default_interval = (
             DEFAULT_LOCK_POLL_INTERVAL if self.is_lock else DEFAULT_POLL_INTERVAL
@@ -150,6 +158,18 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 raise UpdateFailed(str(exc)) from exc
             data = recovered
+        except TPLinkLocalAuthError as exc:
+            self._consecutive_auth_failures += 1
+            if (
+                self.is_lock
+                or self._last_good_data is None
+                or self._consecutive_auth_failures >= AUTH_FAILURES_BEFORE_PROMPT
+            ):
+                raise ConfigEntryAuthFailed(
+                    f"{device_label(self.entry)}: TP-Link account credentials "
+                    "were refused"
+                ) from exc
+            raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
         except TPLinkLocalRuntimeError as exc:
             if self.is_lock:
                 _LOGGER.error(
@@ -169,6 +189,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._consecutive_connection_failures,
             )
         self._consecutive_connection_failures = 0
+        self._consecutive_auth_failures = 0
 
         self.sysinfo = data["sysinfo"]
         current_model = self.sysinfo.get("model")

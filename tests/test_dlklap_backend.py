@@ -111,6 +111,86 @@ class DL100PersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(saver.await_count, 2)
 
 
+def _reply(device, result, *, signed=True):
+    """Encrypt a response as the lock does, with a good or a garbage signature."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    session = device._session
+    seq = session.seq.to_bytes(4, "big")
+    payload = {"result": {"responses": [{"error_code": 0, "result": result}]}}
+    encryptor = Cipher(
+        algorithms.AES(session.lsk), modes.CBC(session.ivb + seq)
+    ).encryptor()
+    body = encryptor.update(
+        backend._pad(backend.json.dumps(payload).encode())
+    ) + encryptor.finalize()
+    signature = backend._sha256(session.ldk, seq, body) if signed else b"X" * 32
+    return 200, signature + body
+
+
+class ResponseAuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    def device(self, **kwargs):
+        return backend.DLKLAPLocalDevice(
+            "192.0.2.100", session_state=_state(), model="DL100", **kwargs
+        )
+
+    async def test_altered_reply_is_refused_after_one_valid_signature(self) -> None:
+        device = self.device()
+        device._post_sync = lambda *_: _reply(device, {"lock_status": 0})
+        await device.request("getLockStatus")
+        self.assertTrue(device.signatures_verified)
+        device._post_sync = lambda *_: _reply(device, {"lock_status": 1}, signed=False)
+        with self.assertRaises(backend.DLKLAPSessionError):
+            await device.request("getLockStatus")
+
+    async def test_known_signing_lock_is_enforced_from_the_first_reply(self) -> None:
+        device = self.device(signatures_verified=True)
+        device._post_sync = lambda *_: _reply(device, {"lock_status": 0}, signed=False)
+        with self.assertRaises(backend.DLKLAPSessionError):
+            await device.request("getLockStatus")
+
+    async def test_unproven_lock_keeps_working_and_warns_once(self) -> None:
+        device = self.device()
+        device._post_sync = lambda *_: _reply(device, {"lock_status": 0}, signed=False)
+        with self.assertLogs(backend._LOGGER, "WARNING") as logs:
+            for _ in range(3):
+                await device.request("getLockStatus")
+        self.assertEqual(len(logs.output), 1)
+        self.assertFalse(device.signatures_verified)
+
+    async def test_truncated_reply_is_a_connection_error(self) -> None:
+        device = self.device()
+
+        def truncated(*_):
+            raise backend.http.client.IncompleteRead(b"")
+
+        device._post_sync = truncated
+        with self.assertRaises(backend.DLKLAPConnectionError):
+            await device.request("getLockStatus")
+
+    async def test_failed_renewals_back_off(self) -> None:
+        refresher = AsyncMock(side_effect=OSError("cloud offline"))
+        device = self.device(session_refresher=refresher)
+        device._post_sync = lambda *_: (403, b"")
+        now = 1000.0
+        with patch.object(backend, "monotonic", side_effect=lambda: now):
+            for _ in range(10):
+                with self.assertRaises(backend.DLKLAPSessionError):
+                    await device.request("getLockStatus")
+            self.assertEqual(refresher.await_count, 1)
+            now += backend.RENEWAL_BACKOFF_SECONDS + 1
+            with self.assertRaises(backend.DLKLAPSessionError):
+                await device.request("getLockStatus")
+        self.assertEqual(refresher.await_count, 2)
+
+    async def test_refused_account_is_reported_as_an_auth_error(self) -> None:
+        refresher = AsyncMock(side_effect=backend.DLKLAPAuthError("refused"))
+        device = self.device(session_refresher=refresher)
+        device._post_sync = lambda *_: (403, b"")
+        with self.assertRaises(backend.TPLinkLocalAuthError):
+            await device.request("getLockStatus")
+
+
 class DL100ControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_set_lock_uses_local_1_and_verifies_state(self) -> None:
         device = backend.DLKLAPLocalDevice(
