@@ -65,6 +65,23 @@ class DiscoveryClassificationTests(unittest.TestCase):
         self.assertEqual(self.result(family="SMART.UNKNOWN"), "unsupported_device")
         self.assertEqual(self.result(encryption="XOR"), "unsupported_transport")
 
+    def test_klap_supported_device_families(self):
+        for family in (
+            "IOT.SMARTPLUGSWITCH",
+            "SMART.KASAPLUG",
+            "SMART.KASASWITCH",
+            "SMART.TAPOPLUG",
+            "SMART.TAPOBULB",
+            "SMART.TAPOSWITCH",
+            "SMART.KASAHUB",
+            "SMART.TAPOHUB",
+        ):
+            with self.subTest(family=family):
+                self.assertEqual(
+                    self.result(family=family, encryption="KLAP"),
+                    "supported",
+                )
+
     def test_iot_family_never_uses_smart_aes(self):
         self.assertEqual(self.result(encryption="AES"), "unsupported_transport")
         self.assertEqual(

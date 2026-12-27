@@ -8,6 +8,7 @@ from typing import Any
 from kasa import Feature
 
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
@@ -68,7 +69,7 @@ class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
         resolved_name = feature.name if name is ... else name
         resolved_key = key or f"kasa_{feature_id}"
         target_key = getattr(self.target, "entity_key", None)
-        if target_key:
+        if getattr(self.target, "is_child", False) and target_key:
             resolved_key = f"{target_key}_{resolved_key}"
 
         super().__init__(
@@ -101,12 +102,28 @@ class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
 
         parent_id = str(self.coordinator.entry.unique_id)
         child_id = str(self.target.device_id)
+        registry = dr.async_get(self.coordinator.hass)
+        lookup = getattr(registry, "async_get_device_by_identifier", None)
+        if lookup is not None:
+            parent = lookup(
+                (DOMAIN, parent_id),
+                self.coordinator.entry.entry_id,
+            )
+        else:
+            parent = registry.async_get_device(
+                identifiers={(DOMAIN, parent_id)}
+            )
+        if parent is None:
+            parent = registry.async_get_or_create(
+                config_entry_id=self.coordinator.entry.entry_id,
+                **super().device_info,
+            )
         return DeviceInfo(
             identifiers={(DOMAIN, f"{parent_id}:{child_id}")},
             name=self.target.alias,
             manufacturer="TP-Link",
             model=self.target.model,
-            via_device=(DOMAIN, parent_id),
+            via_device_id=parent.id,
         )
 
     async def async_set_feature(self, value: Any = None) -> None:

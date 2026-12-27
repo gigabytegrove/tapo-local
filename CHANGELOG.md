@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.6
+
+### Fixed
+
+- Updated child device registration to use the Home Assistant
+  parent device registry ID instead of deprecated via_device.
+- Explicitly restricted child-specific entity identity prefixes
+  to child devices, preserving canonical parent entity keys.
+
+### Compatibility
+
+- HS300 hardware 2.0 community confirmation: existing XOR
+  entries recover over KLAP and fresh installation works.
+- Added regression coverage for supported KLAP protocol families.
+- Reviewed existing capability-driven support for KS240,
+  KP200 and KL400. Physical KLAP qualification remains pending.
+- Legacy XOR support and existing lock transports are retained.
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. Do not remove
+or re-add existing devices solely to change their transport.
+
+Existing duplicate parent entities require further registry
+identity confirmation before automatic reconciliation can
+be performed safely. No entity or recorder history is deleted.
+
 ## 0.8.5
 
 - Added standard Tapo DLW10 smart lock support through the existing DLKLAP backend (#29).

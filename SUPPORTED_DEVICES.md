@@ -17,6 +17,7 @@ This document separates:
 
 | Model | Class | Transport | Status |
 |---|---|---|---|
+| HS300 (US, hardware 2.0) | power strip | IOT/KLAP | Community verified on 0.8.5: fresh setup, migration, outlet entities and energy monitoring (#24) |
 | KS200 | wall switch | IOT/XOR TCP 9999 | Verified |
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
@@ -95,6 +96,7 @@ Initial local authentication may require the TP-Link account credentials authori
 ### Supported SMART families
 
 ~~~text
+IOT.SMARTPLUGSWITCH (KLAP only)
 SMART.KASAPLUG
 SMART.KASASWITCH
 SMART.KASAHUB
