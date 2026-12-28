@@ -27,6 +27,11 @@ METHODS = {
 }
 EVENT_TYPES = frozenset(("lock", "unlock", "access_failed", "access", "alarm"))
 NATIVE_METHODS = {1: "fingerprint", 3: "app", 5: "keypad", 7: "manual", 10: "alexa"}
+# DL105 firmware 1.0.12, reported in issue #31. Unknown codes are not failures.
+NATIVE_WRONG_TRY = {
+    0: ("fingerprint", "Failed fingerprint attempt"),
+    1: ("keypad", "Too many failed keypad-code attempts"),
+}
 RESULTS = {"success": "success", "successful": "success", "accepted": "success",
            "failed": "failed", "failure": "failed", "denied": "failed"}
 
@@ -98,6 +103,10 @@ def _decode_label(value: Any) -> str | None:
         return None
 
 
+def _alarm_code(value: Any) -> int | None:
+    return value if type(value) is int and 0 <= value <= 2**31 - 1 else None
+
+
 def _native_record(value: Any) -> dict | None:
     """Decode only the native record types reported in issue #31."""
     if not isinstance(value, dict):
@@ -113,8 +122,20 @@ def _native_record(value: Any) -> dict | None:
     result = "success" if task in (0, 1) else None
     if task == 1 and type(details.get("type")) is int:
         method = NATIVE_METHODS.get(details["type"])
-    if task == 2 and type(details.get("wrong_try_type")) is int and details["wrong_try_type"] == 1:
-        event_type, method, result = "access_failed", "keypad", "failed"
+    alarm = {}
+    if task == 2:
+        alarm_type = _alarm_code(details.get("type"))
+        wrong_try_type = _alarm_code(details.get("wrong_try_type"))
+        description = "Unrecognized lock alarm"
+        if wrong_try_type in NATIVE_WRONG_TRY:
+            method, description = NATIVE_WRONG_TRY[wrong_try_type]
+            # Preserve the published beta's access_failed event contract.
+            event_type, result = "access_failed", "failed"
+        alarm = {
+            "alarm_type": alarm_type,
+            "wrong_try_type": wrong_try_type,
+            "description": description,
+        }
     index = value.get("record_index")
     if type(index) is not int or not 0 <= index <= 2**63 - 1:
         index = None
@@ -123,6 +144,7 @@ def _native_record(value: Any) -> dict | None:
         "method": method, "result": result,
         "user": _decode_label(details.get("user_name")) if task == 1 else None,
         "credential": _decode_label(details.get("name")) if task == 1 else None,
+        **alarm,
     }
 
 
@@ -130,7 +152,7 @@ def record_key(record: dict) -> tuple:
     index = record.get("record_index")
     if index is not None:
         return ("native", record["timestamp"], index)
-    return tuple(record.get(key) for key in ("timestamp", "event_type", "method", "user", "credential", "result"))
+    return tuple(record.get(key) for key in ("timestamp", "event_type", "method", "user", "credential", "result", "alarm_type", "wrong_try_type"))
 
 
 def normalize_native(response: Any) -> dict:
@@ -143,14 +165,16 @@ def normalize_native(response: Any) -> dict:
             if record is not None:
                 unique[record_key(record)] = record
     supported = isinstance(raw, list) and (not raw or bool(unique))
-    records = sorted(unique.values(), key=lambda item: (
+    ordered = sorted(unique.values(), key=lambda item: (
         item["timestamp"], item["record_index"] if item["record_index"] is not None else -1
-    ), reverse=True)[:MAX_RECORDS]
+    ), reverse=True)
+    records = ordered[:MAX_RECORDS]
     return {
         "supported": supported, "history_supported": supported, "total": None,
         "records": records,
         "last_unlock": next((r for r in records if r["event_type"] == "unlock"), None),
-        "last_result": records[0]["result"] if records else None,
+        "last_result": next((r["result"] for r in ordered if r["result"] is not None), None),
+        "last_alarm": next((r for r in ordered if "description" in r), None),
     }
 
 

@@ -42,6 +42,8 @@ class TPLinkLockAccessEvent(TPLinkLocalEntity, EventEntity):
                     "credential": record.get("credential"),
                     "record_index": record.get("record_index"),
                     "result": record["result"],
+                    **{key: record[key] for key in ("alarm_type", "wrong_try_type", "description")
+                       if key in record},
                     "device_timestamp": as_datetime(record["timestamp"]).isoformat(),
                 })
                 self.async_write_ha_state()

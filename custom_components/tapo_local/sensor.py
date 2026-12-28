@@ -52,6 +52,7 @@ async def async_setup_entry(
                 ("last_lock_time", "Last lock time"),
                 ("last_lock_activity", "Last lock activity"),
                 ("last_access_result", "Last access result"),
+                ("last_alarm", "Last alarm"),
                 ("access_history", "Recent access records"),
             ):
                 entities.append(TPLinkLockAccessSensor(coordinator, key, name))
@@ -339,6 +340,8 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
             return len(data["records"]) if data.get("history_supported") else None
         if self.key == "last_access_result":
             return data.get("last_result")
+        if self.key == "last_alarm":
+            return (data.get("last_alarm") or {}).get("description")
         if self.key == "last_unlock_time":
             return as_datetime(unlock.get("timestamp"))
         if self.key == "last_lock_time":
@@ -354,6 +357,19 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
         data = self.coordinator.lock_access
         if self.key == "last_unlock_user":
             return {"credential": (data.get("last_unlock") or {}).get("credential")}
+        if self.key == "last_alarm":
+            alarm = data.get("last_alarm")
+            if not alarm:
+                return None
+            return {
+                "timestamp": as_datetime(alarm["timestamp"]).isoformat(),
+                "record_index": alarm.get("record_index"),
+                "event_type": alarm["event_type"],
+                "method": alarm.get("method"),
+                "result": alarm.get("result"),
+                "alarm_type": alarm.get("alarm_type"),
+                "wrong_try_type": alarm.get("wrong_try_type"),
+            }
         if self.key != "access_history":
             return None
         if not data.get("history_supported"):

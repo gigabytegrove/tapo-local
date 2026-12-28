@@ -1,6 +1,7 @@
 """Offline access record parser, cursor, and read isolation qualification."""
 from __future__ import annotations
 
+import ast
 import base64
 import importlib
 from pathlib import Path
@@ -176,12 +177,65 @@ class NativeParsing(unittest.TestCase):
         ]})
         self.assertEqual([r["event_type"] for r in data["records"]],
                          ["alarm", "access_failed", "lock", "unlock"])
-        self.assertIsNone(data["last_result"])
+        self.assertEqual(data["last_result"], "failed")
+        self.assertEqual(data["last_alarm"]["description"], "Unrecognized lock alarm")
+        self.assertIsNone(data["last_alarm"]["method"])
         self.assertEqual(data["records"][1]["method"], "keypad")
         self.assertIsNone(data["last_unlock"]["method"])
         self.assertIsNone(data["last_unlock"]["credential"])
         self.assertIsNone(data["last_unlock"]["user"])
         self.assertNotIn("secret", repr(data))
+
+    def test_failed_fingerprint_and_keypad_alarm_details(self):
+        data = access.normalize_native({"record_list": [
+            native_record(4, T+3, task=1, method=3),
+            native_record(3, T+2, task=2, method=9, wrong_try_type=0,
+                          user_name="VGVzdA==", name="MTIzNA==", pin="secret"),
+            native_record(2, T+1, task=2, method=9, wrong_try_type=1),
+            native_record(1, T, task=1, method=1),
+        ]})
+        alarm = data["last_alarm"]
+        self.assertEqual(alarm["description"], "Failed fingerprint attempt")
+        self.assertEqual(alarm["wrong_try_type"], 0)
+        self.assertEqual(alarm["alarm_type"], 9)
+        self.assertEqual(alarm["method"], "fingerprint")
+        self.assertEqual(alarm["result"], "failed")
+        self.assertEqual(alarm["event_type"], "access_failed")
+        self.assertIsNone(alarm["user"])
+        self.assertIsNone(alarm["credential"])
+        self.assertNotIn("secret", repr(data))
+        self.assertEqual(data["last_unlock"]["record_index"], 4)
+        self.assertEqual(data["last_result"], "success")
+        self.assertEqual(data["records"][2]["description"], "Too many failed keypad-code attempts")
+        self.assertEqual(data["records"][2]["event_type"], "access_failed")
+
+    def test_alarm_codes_reject_boolean_malformed_and_unknown(self):
+        for code in (True, False, "0", -1, 2**64, 89, None, {"code": 0}):
+            with self.subTest(code=code):
+                data = access.normalize_native({"record_list": [
+                    native_record(task=2, method=True, wrong_try_type=code),
+                ]})
+                alarm = data["last_alarm"]
+                self.assertEqual(alarm["event_type"], "alarm")
+                self.assertIsNone(alarm["result"])
+                self.assertIsNone(alarm["method"])
+                self.assertIsNone(alarm["alarm_type"])
+                self.assertEqual(alarm["description"], "Unrecognized lock alarm")
+
+    def test_last_alarm_survives_recent_history_display_limit(self):
+        data = access.normalize_native({"record_list": [
+            native_record(1, T, task=2, wrong_try_type=0),
+            *[native_record(i+2, T+i+1) for i in range(access.MAX_RECORDS)],
+        ]})
+        self.assertEqual(len(data["records"]), access.MAX_RECORDS)
+        self.assertEqual(data["last_alarm"]["record_index"], 1)
+        self.assertTrue(all(r["event_type"] == "unlock" for r in data["records"]))
+
+    def test_legacy_history_without_alarm_metadata_remains_compatible(self):
+        data = access.normalize({}, {"log_list": [record()]}, {})
+        self.assertTrue(data["history_supported"])
+        self.assertIsNone(data.get("last_alarm"))
+        self.assertEqual(data["last_unlock"]["method"], "fingerprint")
 
     def test_index_distinguishes_same_second_and_startup_does_not_replay(self):
         cursor = access.EventCursor()
@@ -239,3 +293,81 @@ class NativeReader(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(recovered["records"]), 2)
         self.assertEqual([call.args[0] for call in device.async_read_access.await_args_list],
                          ["getDoorlockRecords"] * 3)
+
+
+class AlarmEntityContracts(unittest.TestCase):
+    """Execute the production entity classes with lightweight HA base stubs."""
+
+    def setUp(self):
+        class Base:
+            available = True
+
+            def __init__(self, coordinator, **kwargs):
+                self.coordinator = coordinator
+
+            def _handle_coordinator_update(self):
+                pass
+
+        class Sensor:
+            pass
+
+        class Event:
+            def _trigger_event(self, kind, attributes):
+                self.events.append((kind, attributes))
+
+            def async_write_ha_state(self):
+                pass
+
+        self.namespace = {
+            "TPLinkLocalEntity": Base, "SensorEntity": Sensor, "EventEntity": Event,
+            "TPLinkLocalCoordinator": object,
+            "SensorDeviceClass": types.SimpleNamespace(TIMESTAMP="timestamp"),
+            "EventCursor": access.EventCursor, "EVENT_TYPES": access.EVENT_TYPES,
+            "as_datetime": access.as_datetime, "callback": lambda func: func,
+        }
+        for module, name in (("sensor", "TPLinkLockAccessSensor"),
+                             ("event", "TPLinkLockAccessEvent")):
+            path = ROOT / "custom_components" / "tapo_local" / f"{module}.py"
+            parsed = ast.parse(path.read_text())
+            cls = next(node for node in parsed.body if isinstance(node, ast.ClassDef)
+                       and node.name == name)
+            exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"),
+                 self.namespace)
+        self.coordinator = types.SimpleNamespace(
+            lock_status_is_fresh=True,
+            lock_access=access.normalize_native({"record_list": [native_record()]}),
+        )
+
+    def test_sensor_state_attributes_and_stale_availability(self):
+        sensor = self.namespace["TPLinkLockAccessSensor"](self.coordinator, "last_alarm", "Last alarm")
+        self.assertIsNone(sensor.native_value)
+        self.assertFalse(sensor.available)
+        self.coordinator.lock_access = access.normalize_native({"record_list": [
+            native_record(2, T+1, task=2, method=9, wrong_try_type=0),
+        ]})
+        self.assertTrue(sensor.available)
+        self.assertEqual(sensor.native_value, "Failed fingerprint attempt")
+        self.assertEqual(sensor.extra_state_attributes["wrong_try_type"], 0)
+        self.assertEqual(sensor.extra_state_attributes["alarm_type"], 9)
+        self.assertEqual(sensor.extra_state_attributes["timestamp"], access.as_datetime(T+1).isoformat())
+        history = self.namespace["TPLinkLockAccessSensor"](self.coordinator, "access_history", "History")
+        self.assertEqual(history.extra_state_attributes["records"][0]["description"], sensor.native_value)
+        self.coordinator.lock_access["fresh"] = False
+        self.assertFalse(sensor.available)
+
+    def test_event_emits_failure_once_with_alarm_details(self):
+        event = self.namespace["TPLinkLockAccessEvent"](self.coordinator)
+        event.events = []
+        event._handle_coordinator_update()
+        self.assertEqual(event.events, [])
+        self.coordinator.lock_access = access.normalize_native({"record_list": [
+            native_record(2, T+1, task=2, method=9, wrong_try_type=0), native_record(),
+        ]})
+        event._handle_coordinator_update()
+        event._handle_coordinator_update()
+        self.assertEqual(len(event.events), 1)
+        kind, attrs = event.events[0]
+        self.assertEqual(kind, "access_failed")
+        self.assertEqual(attrs["wrong_try_type"], 0)
+        self.assertEqual(attrs["method"], "fingerprint")
+        self.assertEqual(attrs["description"], "Failed fingerprint attempt")

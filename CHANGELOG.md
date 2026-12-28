@@ -6,7 +6,8 @@
 
 - Signed local door lock history through getDoorlockRecords, reported working on DL105 (US) firmware 1.0.12 by [@nemws1](https://github.com/nemws1) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Includes fingerprint and credential labels, keypad, app, manual and Alexa activity where reported.
 - Last unlock credential, last lock time and last lock activity sensors; access events include the reported credential label and record index.
-- Recognized keypad wrong-try alarms appear as failed access. Unrecognized alarms stay generic; individual failed attempts and fingerprint failures are not yet decoded.
+- Beta refresh: [@nemws1](https://github.com/nemws1) confirmed failed fingerprint attempts (wrong-try code 0) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Fingerprint failures and keypad wrong-try alarms (code 1) appear as failed access; unknown alarms remain generic.
+- New Last alarm sensor reports the latest alarm description and available timestamp, record index, method, result and alarm codes. Recent history and access events include alarm details. Last access result shows the most recent known result; unknown alarms do not fabricate a success or failure.
 
 ### Changed
 
@@ -15,11 +16,11 @@
 
 ### Upgrade notes
 
-Install this prerelease through HACS and restart Home Assistant. Existing entries and entity IDs are retained; no re-pairing or additional permission is needed for history. This beta does not change existing lock control safety policies.
+Install or redownload this refreshed 0.8.7-beta prerelease through HACS and restart Home Assistant. If already running the earlier beta, manually redownload the same version; the version number has not changed. Existing entries and entity IDs are retained; no re-pairing or additional permission is needed for history. This beta does not change existing lock control safety policies.
 
 ### Known limitations
 
-DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
+DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. The keypad alarm indicates too many failed attempts, not individual PIN failures. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
 
 ## 0.8.6
 
