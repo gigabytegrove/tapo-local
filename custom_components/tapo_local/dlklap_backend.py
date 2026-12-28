@@ -358,9 +358,14 @@ class DLKLAPLocalDevice:
         """Execute a guarded request; experimental writes never replay."""
 
         async with self._request_lock:
-            access_read = method in ("getLockLogs", "getLockLogCount")
+            access_params = {
+                "getLockLogs": {"lock": {}},
+                "getLockLogCount": {"lock": {}},
+                "getDoorlockRecords": {"fetch_type": 7, "user_limit": 0, "sa_user_id": "local_1"},
+            }
+            access_read = method in access_params
             if access_read and (
-                params != {"lock": {}}
+                params != access_params[method]
                 or not require_signature
                 or allow_renewal
                 or experimental_target is not None
@@ -566,6 +571,8 @@ class DLKLAPLocalDevice:
             params = None
         elif method in ("getLockLogs", "getLockLogCount"):
             params = {"lock": {}}
+        elif method == "getDoorlockRecords":
+            params = {"fetch_type": 7, "user_limit": 0, "sa_user_id": "local_1"}
         else:
             raise DLKLAPLocalError("Unknown access read")
         return await self._request(

@@ -323,7 +323,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["lock_access"], self.coordinator.lock_access)
         self.assertFalse(result["lock_access"]["supported"])
         self.assertEqual(self.coordinator._last_good_data, result)
-        self.assertEqual(self.coordinator.device.async_read_access.await_count, 3)
+        self.assertEqual(self.coordinator.device.async_read_access.await_count, 4)
 
     async def test_grace_polls_then_recovery_updates_fresh_state(self):
         for _ in range(2):
@@ -349,7 +349,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_recovered_lock_reports_supported_access_history(self):
         self.coordinator._last_good_data = None
         self.coordinator.device.async_read_access.side_effect = [
-            {}, {"lock": {"log_list": [{"timestamp": 1705262400,
+            {}, {}, {"lock": {"log_list": [{"timestamp": 1705262400,
                  "event_type": "unlock", "method": "keypad"}]}},
             {"lock": {"total_count": 1}},
         ]

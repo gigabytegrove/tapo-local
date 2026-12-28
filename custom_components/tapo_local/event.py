@@ -30,7 +30,8 @@ class TPLinkLockAccessEvent(TPLinkLocalEntity, EventEntity):
     @property
     def available(self) -> bool:
         return (super().available and self.coordinator.lock_status_is_fresh
-                and bool(self.coordinator.lock_access.get("history_supported")))
+                and bool(self.coordinator.lock_access.get("history_supported"))
+                and self.coordinator.lock_access.get("fresh", True))
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -38,6 +39,8 @@ class TPLinkLockAccessEvent(TPLinkLocalEntity, EventEntity):
             for record in self.cursor.advance(self.coordinator.lock_access.get("records", [])):
                 self._trigger_event(record["event_type"], {
                     "method": record["method"], "user": record["user"],
+                    "credential": record.get("credential"),
+                    "record_index": record.get("record_index"),
                     "result": record["result"],
                     "device_timestamp": as_datetime(record["timestamp"]).isoformat(),
                 })

@@ -257,4 +257,4 @@ A model appearing in this document means Tapo Local has a compatible implementat
 
 ### Access records
 
-DL100, DL105, DL110 and DL130 automatically try signed local read candidates. Access metadata and events are conditional on recognized responses and remain physically unqualified. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).
+DL100, DL105, DL110, DL130 and DLW10 automatically try signed local history reads. The DL105 native history schema was reported working on US firmware 1.0.12 in issue #31; the integrated beta and other models still need physical confirmation. Access metadata and events depend on recognized device responses. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).

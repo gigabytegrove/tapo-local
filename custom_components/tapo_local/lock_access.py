@@ -6,6 +6,8 @@ Only explicitly returned fields are interpreted. No credential writes.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import datetime, timezone
 from time import monotonic
 from typing import Any
@@ -23,7 +25,8 @@ METHODS = {
     "bluetooth": "bluetooth", "key": "key", "palm_vein": "palm_vein",
     "palm vein": "palm_vein", "voice": "voice",
 }
-EVENT_TYPES = frozenset(("lock", "unlock", "access_failed", "access"))
+EVENT_TYPES = frozenset(("lock", "unlock", "access_failed", "access", "alarm"))
+NATIVE_METHODS = {1: "fingerprint", 3: "app", 5: "keypad", 7: "manual", 10: "alexa"}
 RESULTS = {"success": "success", "successful": "success", "accepted": "success",
            "failed": "failed", "failure": "failed", "denied": "failed"}
 
@@ -86,8 +89,69 @@ def _record(value: Any) -> dict | None:
             "result": outcome}
 
 
+def _decode_label(value: Any) -> str | None:
+    if not isinstance(value, str) or not 0 < len(value) <= 512:
+        return None
+    try:
+        return _user(base64.b64decode(value, validate=True).decode("utf-8"))
+    except (binascii.Error, UnicodeError, ValueError):
+        return None
+
+
+def _native_record(value: Any) -> dict | None:
+    """Decode only the native record types reported in issue #31."""
+    if not isinstance(value, dict):
+        return None
+    timestamp = _timestamp(value.get("timestamp"))
+    task = value.get("task_type")
+    if timestamp is None or type(task) is not int or task not in (0, 1, 2):
+        return None
+    event_type = {0: "lock", 1: "unlock", 2: "alarm"}[task]
+    details = value.get({0: "lock_type", 1: "unlock_type", 2: "alarm_type"}[task])
+    details = details if isinstance(details, dict) else {}
+    method = None
+    result = "success" if task in (0, 1) else None
+    if task == 1 and type(details.get("type")) is int:
+        method = NATIVE_METHODS.get(details["type"])
+    if task == 2 and type(details.get("wrong_try_type")) is int and details["wrong_try_type"] == 1:
+        event_type, method, result = "access_failed", "keypad", "failed"
+    index = value.get("record_index")
+    if type(index) is not int or not 0 <= index <= 2**63 - 1:
+        index = None
+    return {
+        "record_index": index, "timestamp": timestamp, "event_type": event_type,
+        "method": method, "result": result,
+        "user": _decode_label(details.get("user_name")) if task == 1 else None,
+        "credential": _decode_label(details.get("name")) if task == 1 else None,
+    }
+
+
 def record_key(record: dict) -> tuple:
-    return tuple(record[key] for key in ("timestamp", "event_type", "method", "user", "result"))
+    index = record.get("record_index")
+    if index is not None:
+        return ("native", record["timestamp"], index)
+    return tuple(record.get(key) for key in ("timestamp", "event_type", "method", "user", "credential", "result"))
+
+
+def normalize_native(response: Any) -> dict:
+    """Normalize signed getDoorlockRecords replies without inventing fields."""
+    raw = _payload(response).get("record_list")
+    unique = {}
+    if isinstance(raw, list):
+        for item in raw[:MAX_SCAN]:
+            record = _native_record(item)
+            if record is not None:
+                unique[record_key(record)] = record
+    supported = isinstance(raw, list) and (not raw or bool(unique))
+    records = sorted(unique.values(), key=lambda item: (
+        item["timestamp"], item["record_index"] if item["record_index"] is not None else -1
+    ), reverse=True)[:MAX_RECORDS]
+    return {
+        "supported": supported, "history_supported": supported, "total": None,
+        "records": records,
+        "last_unlock": next((r for r in records if r["event_type"] == "unlock"), None),
+        "last_result": records[0]["result"] if records else None,
+    }
 
 
 def normalize(status: Any, logs: Any, count: Any) -> dict:
@@ -172,6 +236,7 @@ class LockAccessReader:
         self.next_poll = 0.0
         self.snapshot: dict = {}
         self.diagnostics: dict[str, str] = {}
+        self.source: str | None = None
 
     async def async_update(self, device: Any) -> dict:
         now = monotonic()
@@ -179,18 +244,45 @@ class LockAccessReader:
             return self.snapshot
         responses: dict[str, dict] = {}
         outcomes: dict[str, str] = {}
-        for method in ("getLockStatus", "getLockLogs", "getLockLogCount"):
+        snapshot = None
+        if self.source != "legacy":
             try:
-                responses[method] = await device.async_read_access(method)
-                outcomes[method] = "response_received"
+                response = await device.async_read_access("getDoorlockRecords")
+                outcomes["getDoorlockRecords"] = "response_received"
+                native = normalize_native(response)
+                if native["supported"]:
+                    snapshot = native
+                    self.source = "native"
             except (DLKLAPConnectionError, DLKLAPSessionError):
-                outcomes[method] = "transport_or_signature_failure"
-                break
+                outcomes["getDoorlockRecords"] = "transport_or_signature_failure"
+                return self._finish(None, outcomes)
             except DLKLAPLocalError:
-                outcomes[method] = "device_rejected"
-        snapshot = normalize(responses.get("getLockStatus"), responses.get("getLockLogs"),
-                             responses.get("getLockLogCount"))
+                outcomes["getDoorlockRecords"] = "device_rejected"
+            if self.source == "native":
+                return self._finish(snapshot, outcomes)
+
+        if snapshot is None:
+            for method in ("getLockStatus", "getLockLogs", "getLockLogCount"):
+                try:
+                    responses[method] = await device.async_read_access(method)
+                    outcomes[method] = "response_received"
+                except (DLKLAPConnectionError, DLKLAPSessionError):
+                    outcomes[method] = "transport_or_signature_failure"
+                    return self._finish(None, outcomes)
+                except DLKLAPLocalError:
+                    outcomes[method] = "device_rejected"
+            snapshot = normalize(responses.get("getLockStatus"), responses.get("getLockLogs"),
+                                 responses.get("getLockLogCount"))
+            if snapshot["history_supported"]:
+                self.source = "legacy"
+        return self._finish(snapshot, outcomes)
+
+    def _finish(self, snapshot: dict | None, outcomes: dict[str, str]) -> dict:
+        valid = bool(snapshot and snapshot["supported"])
+        if valid:
+            self.snapshot = {**snapshot, "fresh": True}
+        else:
+            self.snapshot = {**(self.snapshot or normalize({}, {}, {})), "fresh": False}
         self.diagnostics = outcomes
-        self.snapshot = snapshot
-        self.next_poll = monotonic() + (POLL_SECONDS if snapshot["supported"] else RETRY_SECONDS)
-        return snapshot
+        self.next_poll = monotonic() + (POLL_SECONDS if valid else RETRY_SECONDS)
+        return self.snapshot

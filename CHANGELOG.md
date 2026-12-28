@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.7-beta
+
+### Added
+
+- Signed local door lock history through getDoorlockRecords, reported working on DL105 (US) firmware 1.0.12 by [@nemws1](https://github.com/nemws1) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Includes fingerprint and credential labels, keypad, app, manual and Alexa activity where reported.
+- Last unlock credential, last lock time and last lock activity sensors; access events include the reported credential label and record index.
+- Recognized keypad wrong-try alarms appear as failed access. Unrecognized alarms stay generic; individual failed attempts and fingerprint failures are not yet decoded.
+
+### Changed
+
+- All supported DLKLAP locks try the native signed read automatically, retaining the previous candidate methods as fallback. History errors cannot renew the session or interrupt bolt control. Stale history entities become unavailable until a successful read.
+- Recent history is bounded to 25 records; no startup event replay. Repeated records are deduplicated by device record index and timestamp where available.
+
+### Upgrade notes
+
+Install this prerelease through HACS and restart Home Assistant. Existing entries and entity IDs are retained; no re-pairing or additional permission is needed for history. This beta does not change existing lock control safety policies.
+
+### Known limitations
+
+DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
+
 ## 0.8.6
 
 ### Fixed

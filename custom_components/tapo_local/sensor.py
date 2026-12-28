@@ -48,6 +48,9 @@ async def async_setup_entry(
                 ("last_unlock_method", "Last unlock method"),
                 ("last_unlock_user", "Last unlocked by"),
                 ("last_unlock_time", "Last unlock time"),
+                ("last_unlock_credential", "Last unlock credential"),
+                ("last_lock_time", "Last lock time"),
+                ("last_lock_activity", "Last lock activity"),
                 ("last_access_result", "Last access result"),
                 ("access_history", "Recent access records"),
             ):
@@ -319,12 +322,13 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
     def __init__(self, coordinator: TPLinkLocalCoordinator, key: str, name: str) -> None:
         super().__init__(coordinator, key=key, name=name)
         self.key = key
-        if key == "last_unlock_time":
+        if key in ("last_unlock_time", "last_lock_time"):
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
 
     @property
     def available(self) -> bool:
         return (super().available and self.coordinator.lock_status_is_fresh
+                and self.coordinator.lock_access.get("fresh", True)
                 and self.native_value is not None)
 
     @property
@@ -337,13 +341,21 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
             return data.get("last_result")
         if self.key == "last_unlock_time":
             return as_datetime(unlock.get("timestamp"))
+        if self.key == "last_lock_time":
+            return as_datetime(next((r["timestamp"] for r in data.get("records", []) if r["event_type"] == "lock"), None))
+        if self.key == "last_lock_activity":
+            return next((r["event_type"] for r in data.get("records", [])), None)
+        if self.key == "last_unlock_credential":
+            return unlock.get("credential")
         return unlock.get("method" if self.key == "last_unlock_method" else "user")
 
     @property
     def extra_state_attributes(self):
+        data = self.coordinator.lock_access
+        if self.key == "last_unlock_user":
+            return {"credential": (data.get("last_unlock") or {}).get("credential")}
         if self.key != "access_history":
             return None
-        data = self.coordinator.lock_access
         if not data.get("history_supported"):
             return None
         return {"total_count": data.get("total"), "records": [
