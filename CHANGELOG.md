@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.8
+
+### Added
+
+- Legacy Kasa motion switches now expose Motion inactivity timeout in milliseconds (5000–1800000), when the device reports the native PIR timeout. It controls the switch's hardware lighting behavior, not the Home Assistant motion binary sensor.
+- Safe restart restarts a supported PIR switch, waits for it to return, verifies its identity and rearms the PIR only if it was enabled before restart. The ordinary Restart button is unchanged.
+- An optional per-device Recycle legacy PIR connection after polling setting closes the XOR TCP socket after successful polls without discarding cached features. Off by default; not applied to non-PIR, KLAP or lock devices.
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. Existing configuration, sessions and entity identities are retained. To try connection recycling, open the motion switch's Tapo Local configuration options and enable it explicitly.
+
+### Known limitations
+
+The new maintenance behavior requires physical confirmation on each affected model and firmware. Connection recycling is experimental and may worsen stability; it is not a verified cure for ES20M or KS220M lockups. The Kasa app's Smart Control rules may reset the hardware timeout. A failed safe restart reports an error; check the switch and restore PIR manually if necessary.
+
+Thanks to [CrazyCoder](https://github.com/CrazyCoder/hass-tplink-pir-patch) for documenting the restart and polling behavior. Tapo Local implements these independently without modifying Home Assistant or python-kasa globally.
+
 ## 0.8.7
 
 ### Added

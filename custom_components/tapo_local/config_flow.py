@@ -32,6 +32,7 @@ from .const import (
     CONF_LOGIN_VERSION,
     CONF_MAC,
     CONF_POLL_INTERVAL,
+    CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_AUTO_RECOVERY,
     CONF_RECOVERY_NETWORK,
     CONF_SESSION,
@@ -1770,9 +1771,16 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         can_calibrate = is_lock and is_experimental_lock_model(
             self.config_entry.data.get("model")
         )
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        can_recycle_pir = not is_lock and (
+            bool(getattr(getattr(runtime, "device", None), "supports_pir_maintenance", False))
+            or self.config_entry.options.get(CONF_CLOSE_CONNECTION_AFTER_POLL) is True
+        )
         errors: dict[str, str] = {}
         if user_input is not None:
             user_input = dict(user_input)
+            if not can_recycle_pir:
+                user_input.pop(CONF_CLOSE_CONNECTION_AFTER_POLL, None)
             calibrate = user_input.pop("calibrate_lock_status", False)
             # Ignore and retire the legacy separate control switch.
             user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
@@ -1814,6 +1822,11 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
             ),
         }
+        if can_recycle_pir:
+            fields[vol.Optional(
+                CONF_CLOSE_CONNECTION_AFTER_POLL,
+                default=bool(values.get(CONF_CLOSE_CONNECTION_AFTER_POLL, False)),
+            )] = bool
         if can_calibrate:
             fields[vol.Optional(
                 "calibrate_lock_status", default=False

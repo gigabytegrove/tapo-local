@@ -7,7 +7,10 @@ explicit DeviceConfig values so runtime never falls back to protocol guessing.
 
 from __future__ import annotations
 
+import asyncio
 from enum import Enum
+from functools import wraps
+import logging
 from typing import Any, Mapping
 
 from kasa import Device, DeviceConfig, Feature, Module
@@ -21,7 +24,24 @@ from kasa.deviceconfig import (
 from kasa.exceptions import AuthenticationError, KasaException
 from kasa.interfaces.light import LightState
 
+from kasa.protocols.iotprotocol import IotProtocol
+from kasa.transports.xortransport import XorTransport
+
+from .const import PIR_TIMEOUT_MIN_MS, PIR_TIMEOUT_MAX_MS
+from .lock_identity import normalize_mac
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _serialized(method):
+    """Keep root-device operations from interleaving with PIR maintenance."""
+    @wraps(method)
+    async def run(self, *args, **kwargs):
+        async with self._operation_lock:
+            return await method(self, *args, **kwargs)
+    return run
 
 
 class TPLinkLocalBackendError(TPLinkLocalRuntimeError):
@@ -182,6 +202,8 @@ class KasaLocalDevice:
         self.password = password
         self.credentials_hash = credentials_hash
         self._device: KasaDevice | None = None
+        self._operation_lock = asyncio.Lock()
+        self.close_connection_after_poll = False
 
     def _config(self) -> DeviceConfig:
         return kasa_device_config(
@@ -290,6 +312,7 @@ class KasaLocalDevice:
 
         return self._device
 
+    @_serialized
     async def async_disconnect(self) -> None:
         """Close python-kasa resources."""
         if self._device is None:
@@ -330,6 +353,107 @@ class KasaLocalDevice:
         finally:
             await self.async_disconnect()
 
+    @property
+    def legacy_pir_motion(self):
+        """Return the actual legacy PIR module, not a model-name guess."""
+        if self._device is None:
+            return None
+        protocol = self._device.protocol
+        if not isinstance(protocol, IotProtocol) or not isinstance(
+            protocol._transport, XorTransport
+        ):
+            return None
+        return self._device.modules.get(Module.IotMotion)
+
+    @property
+    def supports_pir_maintenance(self) -> bool:
+        motion = self.legacy_pir_motion
+        return motion is not None and self.get_feature("pir_enabled") is not None
+
+    @property
+    def pir_inactivity_timeout(self) -> int | None:
+        motion = self.legacy_pir_motion
+        if motion is None:
+            return None
+        try:
+            value = motion.inactivity_timeout
+        except (KasaException, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        return value if type(value) is int else None
+
+    async def _check_pir_identity(self, expected_mac: str) -> KasaDevice:
+        """Refresh identity before any new maintenance write."""
+        expected = normalize_mac(expected_mac)
+        if not expected:
+            raise TPLinkLocalBackendError("A verified device MAC is required for PIR maintenance")
+        device = await self.async_connect()
+        await device.update()
+        if normalize_mac(self.mac) != expected:
+            raise TPLinkLocalBackendError("A different device answered; PIR maintenance stopped")
+        if not self.supports_pir_maintenance:
+            raise TPLinkLocalBackendError("Device does not expose legacy PIR maintenance")
+        return device
+
+    @_serialized
+    async def set_pir_inactivity_timeout(self, value: int, expected_mac: str) -> None:
+        """Set the hardware inactivity timeout in milliseconds."""
+        if type(value) is not int or not PIR_TIMEOUT_MIN_MS <= value <= PIR_TIMEOUT_MAX_MS:
+            raise TPLinkLocalBackendError("PIR timeout must be a whole number from 5000 to 1800000 ms")
+        try:
+            await self._check_pir_identity(expected_mac)
+            await self.legacy_pir_motion.set_inactivity_timeout(value)
+        except (KasaException, OSError, ValueError, TypeError) as exc:
+            raise TPLinkLocalBackendError("Unable to set PIR inactivity timeout") from exc
+
+    @_serialized
+    async def safe_pir_restart(self, expected_mac: str) -> None:
+        """Reboot once, then rearm an enabled PIR on the same verified device."""
+        try:
+            device = await self._check_pir_identity(expected_mac)
+            was_enabled = self.feature_value("pir_enabled")
+            if type(was_enabled) is not bool:
+                raise TPLinkLocalBackendError("Cannot determine whether PIR is enabled; restart cancelled")
+            await device.reboot(delay=1)
+        except (KasaException, OSError) as exc:
+            raise TPLinkLocalBackendError("Restart could not be confirmed; check the switch before retrying") from exc
+
+        # The command is never replayed. The restart budget is bounded.
+        try:
+            async with asyncio.timeout(120):
+                await asyncio.sleep(5)
+                while True:
+                    try:
+                        await self._check_pir_identity(expected_mac)
+                        break
+                    except (KasaException, OSError):
+                        await asyncio.sleep(3)
+                if was_enabled:
+                    motion = self.legacy_pir_motion
+                    await motion.set_enabled(False)
+                    await motion.set_enabled(True)
+                    await device.update()
+                    if self.feature_value("pir_enabled") is not True:
+                        raise TPLinkLocalBackendError("PIR did not report enabled after restart; toggle it manually")
+        except (TimeoutError, KasaException, OSError) as exc:
+            raise TPLinkLocalBackendError(
+                "Restart recovery or PIR reactivation failed; check the switch and restore PIR manually"
+            ) from exc
+
+    async def _recycle_pir_connection(self) -> None:
+        """Close only the socket, preserving cached features and entity identity."""
+        if not self.close_connection_after_poll or not self.supports_pir_maintenance:
+            return
+        protocol = self._device.protocol
+        try:
+            # Query lock is present in all supported python-kasa versions.
+            async with protocol._query_lock:
+                await protocol.close()
+        except Exception:
+            # Closing an optional connection must not discard a successful poll.
+            # CancelledError is deliberately not caught.
+            _LOGGER.warning("Could not recycle legacy PIR connection after successful poll")
+
+    @_serialized
     async def get_state(self) -> dict[str, Any]:
         """Refresh and normalize device state through python-kasa."""
         new_connection = self._device is None
@@ -343,11 +467,14 @@ class KasaLocalDevice:
         except (KasaException, OSError) as exc:
             raise TPLinkLocalBackendError(str(exc)) from exc
 
-        return {
+        data = {
             "sysinfo": dict(getattr(device, "sys_info", {}) or {}),
             "features": self.feature_snapshot(),
         }
+        await self._recycle_pir_connection()
+        return data
 
+    @_serialized
     async def set_feature(self, feature_id: str, value: Any = None) -> None:
         """Set or execute a python-kasa feature through its public Feature API."""
         await self.async_connect()
@@ -363,6 +490,7 @@ class KasaLocalDevice:
         except (KasaException, ValueError, TypeError) as exc:
             raise TPLinkLocalBackendError(str(exc)) from exc
 
+    @_serialized
     async def set_light_state(
         self,
         *,

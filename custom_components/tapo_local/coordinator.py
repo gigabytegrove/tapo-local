@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     CONF_POLL_INTERVAL,
+    CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_TRANSPORT,
     DEFAULT_LOCK_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
@@ -63,6 +64,10 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.model = str(entry.data.get("model", "Unknown"))
         self.is_lock = entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
         self.has_pir = False
+        if not self.is_lock and hasattr(device, "close_connection_after_poll"):
+            device.close_connection_after_poll = (
+                entry.options.get(CONF_CLOSE_CONNECTION_AFTER_POLL) is True
+            )
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
         self._consecutive_auth_failures = 0

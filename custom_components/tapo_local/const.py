@@ -4,6 +4,9 @@ DOMAIN = "tapo_local"
 NAME = "Tapo Local"
 
 CONF_POLL_INTERVAL = "poll_interval"
+CONF_CLOSE_CONNECTION_AFTER_POLL = "close_connection_after_poll"
+PIR_TIMEOUT_MIN_MS = 5000
+PIR_TIMEOUT_MAX_MS = 1800000
 CONF_AUTO_RECOVERY = "auto_recovery"
 CONF_RECOVERY_NETWORK = "recovery_network"
 CONF_TRANSPORT = "transport"
