@@ -8,7 +8,7 @@
 - Last unlock credential, last lock time and last lock activity sensors; access events include the reported credential label and record index.
 - Beta refresh: [@nemws1](https://github.com/nemws1) confirmed failed fingerprint attempts (wrong-try code 0) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Fingerprint failures and keypad wrong-try alarms (code 1) appear as failed access; unknown alarms remain generic.
 - New Last alarm sensor reports the latest alarm description and available timestamp, record index, method, result and alarm codes. Recent history and access events include alarm details. Last access result shows the most recent known result; unknown alarms do not fabricate a success or failure.
-- Doorbell qualification for #31: signed history with an explicit doorbell press/ring label can produce a distinct `doorbell_ring` access event, recent history record and Last doorbell ring timestamp. A DL105 diagnostics-only signed comparison of native `fetch_type` 7 and candidate 15 reports sanitized record-type counts without changing normal polling or lock control. Numeric doorbell codes and actual hardware delivery remain unconfirmed.
+- DL105 doorbell history: [@nemws1](https://github.com/nemws1) confirmed five records with task type 3 and record fetch type 4 in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). The normal signed fetch type 7 read already returns these. The beta now maps this exact DL105 pair to the existing doorbell event, Last doorbell ring timestamp and recent history; other numeric pairs remain unknown. Diagnostic summaries include the record fetch type.
 
 ### Changed
 
@@ -21,7 +21,7 @@ Install or redownload this refreshed 0.8.7-beta prerelease through HACS and rest
 
 ### Known limitations
 
-DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. The keypad alarm indicates too many failed attempts, not individual PIN failures. The DL105 ring encoding still requires before/after hardware qualification; an unknown task/alarm is never treated as a visitor press. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
+DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. The keypad alarm indicates too many failed attempts, not individual PIN failures. The corrected DL105 ring classification still needs a physical retest in Home Assistant; other models and unknown task/alarm codes are not inferred as a visitor press. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
 
 ## 0.8.6
 

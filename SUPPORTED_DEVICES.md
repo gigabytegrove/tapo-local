@@ -221,11 +221,13 @@ The DL130 identifies itself on the LAN as `SMART.TAPOLOCK` / `DL130(US)` and ans
 
 Verified on a DL130(US): setup through the owner account, lock status, battery, low-battery warning, and physical lock and unlock from Home Assistant with post-write state verification.
 
-Fingerprint and palm-vein enrollment, keypad credential management and the doorbell button are not exposed. Access-method recognition is conditional on recognized local access records.
+Fingerprint and palm-vein enrollment, keypad credential management and the DL130 doorbell button are not exposed. Access-method recognition is conditional on recognized local access records.
 
 ## Tapo DL105 and DL110
 
 0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 physical confirmation is pending. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+
+DL105 (US) signed access history was confirmed in issue #31. The refreshed 0.8.7-beta recognizes its numeric doorbell records; physical Home Assistant retesting of the corrected ring path is pending.
 
 ## Tapo DLW10
 

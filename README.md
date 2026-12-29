@@ -183,7 +183,7 @@ Normal lock control is available after calibration. Corrected beta.3 DL110 contr
 
 ## Lock access records
 
-DL100, DL105, DL110, DL130 and DLW10 automatically attempt signed local access-record reads. In 0.8.7-beta, native history is available where the device returns recognized records; DL105 (US) firmware 1.0.12 was reported working in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Other models remain unconfirmed. Recognized responses expose methods, user and credential labels, timestamps, recent history, access events and the last alarm (reported fingerprint failures and keypad wrong-try alarms). Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
+DL100, DL105, DL110, DL130 and DLW10 automatically attempt signed local access-record reads. In 0.8.7-beta, native history is available where the device returns recognized records; DL105 (US) firmware 1.0.12 was reported working in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Other models remain unconfirmed. DL105 signed doorbell records now map to a doorbell event and Last doorbell ring timestamp; physical retesting is pending. Recognized responses expose methods, user and credential labels, timestamps, recent history, access events and the last alarm (reported fingerprint failures and keypad wrong-try alarms). Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
 
 ## Experimental automatic lock address recovery
 

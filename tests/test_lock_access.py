@@ -526,8 +526,8 @@ class AlarmEntityContracts(unittest.TestCase):
         self.assertEqual(sensor._attr_device_class, "timestamp")
         self.assertFalse(sensor.available)
         self.coordinator.lock_access = access.normalize_native({"record_list": [
-            DoorbellParsing.ring(3), DoorbellParsing.ring(2), native_record(),
-        ]})
+            dl105_ring(3, T+1), dl105_ring(2, T+1), native_record(),
+        ]}, model="DL105(US)")
         event._handle_coordinator_update()
         event._handle_coordinator_update()
         self.assertEqual([kind for kind, _ in event.events], ["doorbell_ring", "doorbell_ring"])
@@ -540,9 +540,74 @@ class AlarmEntityContracts(unittest.TestCase):
 
     def test_existing_ring_history_is_not_replayed_on_startup(self):
         self.coordinator.lock_access = access.normalize_native({"record_list": [
-            DoorbellParsing.ring(), native_record(),
-        ]})
+            dl105_ring(2, T+1), native_record(),
+        ]}, model="DL105(US)")
         event = self.namespace["TPLinkLockAccessEvent"](self.coordinator)
         event.events = []
         event._handle_coordinator_update()
         self.assertEqual(event.events, [])
+
+
+# Issue #31: five actual DL105 ring shapes, with synthetic timestamps and
+# record indices preserving ordering, including the same-second pair.
+# No raw diagnostic export, personal labels, addresses, or times are stored.
+def dl105_ring(index, timestamp):
+    return {"record_index": index, "timestamp": timestamp,
+            "task_type": 3, "fetch_type": 4}
+
+
+class DL105NumericDoorbell(unittest.IsolatedAsyncioTestCase):
+    async def test_normal_poll_recognizes_all_five_and_keeps_other_history(self):
+        rings = [dl105_ring(i, T + offset)
+                 for i, offset in ((12, 1), (13, 2), (18, 3), (23, 4), (24, 4))]
+        records = [{"record_index": 10, "timestamp": T, "task_type": 2,
+                    "fetch_type": 1, "alarm_type": {"type": 0, "wrong_try_type": 1}},
+                   {**native_record(11, T, task=1), "fetch_type": 6},
+                   {**native_record(25, T+5, task=0), "fetch_type": 6}, *rings]
+        device = types.SimpleNamespace(
+            model="DL105(US)",
+            async_read_access=AsyncMock(return_value={"record_list": records}),
+            async_probe_extended_access=AsyncMock(),
+        )
+        reader = access.LockAccessReader()
+        data = await reader.async_update(device)
+        self.assertTrue(data["fresh"])
+        self.assertEqual([r["record_index"] for r in data["records"]
+                          if r["event_type"] == "doorbell_ring"], [24, 23, 18, 13, 12])
+        self.assertEqual(data["last_doorbell_ring"]["record_index"], 24)
+        self.assertEqual(data["last_unlock"]["record_index"], 11)
+        self.assertEqual(data["last_result"], "success")
+        self.assertEqual(data["last_alarm"]["event_type"], "access_failed")
+        self.assertIsNone(data["last_doorbell_ring"]["result"])
+        self.assertIsNone(data["last_doorbell_ring"]["credential"])
+        device.async_read_access.assert_awaited_once_with("getDoorlockRecords")
+        device.async_probe_extended_access.assert_not_awaited()
+        group = next(g for g in reader.native_summary["record_groups"] if g["task_type"] == 3)
+        self.assertEqual((group["fetch_type"], group["recognized_event"], group["count"]),
+                         (4, "doorbell_ring", 5))
+
+    def test_exact_integer_pair_and_model_only(self):
+        for model, task, fetch in (
+            ("DL100", 3, 4), (None, 3, 4), ("DL105", 3, 7),
+            ("DL105", 3, None), ("DL105", 3, "4"), ("DL105", 3, 4.0),
+            ("DL105", 3.0, 4), ("DL105", True, 4), ("DL105", 3, True),
+            ("DL105", 0, 4), ("DL105", 1, 4), ("DL105", 2, 4),
+        ):
+            with self.subTest(model=model, task=task, fetch=fetch):
+                result = access.normalize_native({"record_list": [
+                    {**dl105_ring(1, T), "task_type": task, "fetch_type": fetch}
+                ]}, model=model)
+                self.assertIsNone(result["last_doorbell_ring"])
+        self.assertIsNone(access.native_record_summary({"record_list": [
+            {**dl105_ring(1, T), "fetch_type": "secret"}
+        ]}, model="DL105")["record_groups"][0]["fetch_type"])
+
+    def test_same_second_rings_deduplicate_without_replaying_startup(self):
+        cursor = access.EventCursor()
+        first, second, third = (dl105_ring(i, T) for i in (1, 2, 3))
+        def normalized(*items):
+            return access.normalize_native({"record_list": list(items)}, model="DL105")["records"]
+        self.assertEqual(cursor.advance(normalized(first)), [])
+        self.assertEqual([r["record_index"] for r in cursor.advance(
+            normalized(first, second, third, third))], [2, 3])
+        self.assertEqual(cursor.advance(normalized(first, second, third)), [])
