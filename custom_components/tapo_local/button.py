@@ -40,6 +40,10 @@ async def async_setup_entry(
             for feature_id, feature in child.features.items()
             if feature.type == Feature.Type.Action
         )
+    from .energy_history import EnergyHistoryImportButton, supports_history
+    for target in [coordinator.device, *coordinator.device.children]:
+        if supports_history(target):
+            entities.append(EnergyHistoryImportButton(coordinator, target))
     async_add_entities(entities)
 
 

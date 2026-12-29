@@ -34,10 +34,11 @@ from .const import (
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .const import is_experimental_lock_model
-from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id, signed_state_mac
+from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id, signed_state_mac, match_owner_lock, normalize_mac
 from .errors import TPLinkLocalAuthError
 from .lock_calibration import experimental_control_allowed
 from .lock_session_store import LockSessionStore, lock_store
+from .lock_recovery import recent_address_hint
 from .transport_migration import (
     async_recover_legacy_entry,
     clear_attempts,
@@ -163,6 +164,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             session_store.async_note_progress(state)
 
         async def _refresh_dl100_session() -> dict:
+            if recent_address_hint(hass, entry):
+                # A verified MAC's DHCP hint may identify the moved lock.
+                # Do not renew at its possibly now-reassigned old address.
+                raise dlklap_module.DLKLAPSessionError("Lock address verification is pending")
             if is_experimental_lock_model(entry.data.get("model")):
                 if stable_id(device_id) != stable_id(entry.unique_id) or not stable_id(device_id):
                     raise RuntimeError(
@@ -202,6 +207,46 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await session_store.async_save_now()
             return provisioned["session"]
 
+        async def _renew_at_candidate(host: str) -> dict:
+            # An exact saved owner identity is required; never guess a lock ID
+            # or persist newly provisioned keys before signed candidate proof.
+            if not username or not password or not terminal_uuid or not stable_id(device_id) or stable_id(device_id) != stable_id(entry.unique_id):
+                raise dlklap_module.DLKLAPSessionError("Lock recovery owner identity is unavailable")
+            try:
+                provisioned = await hass.async_add_executor_job(partial(
+                    establish_session, host, str(username), str(password),
+                    terminal_uuid=str(terminal_uuid), device_id=str(device_id),
+                ))
+            except auth_module.DLKLAPProvisioningError as exc:
+                raise dlklap_module.DLKLAPSessionError("Lock recovery owner renewal failed") from exc
+            if stable_id(provisioned.get("device_id")) != stable_id(device_id):
+                raise dlklap_module.DLKLAPSessionError("Lock recovery owner identity mismatch")
+            return provisioned["session"]
+
+        async def _owner_mac_lookup() -> str | None:
+            if not username or not password or not stable_id(device_id) or stable_id(device_id) != stable_id(entry.unique_id):
+                return None
+            try:
+                records = await hass.async_add_executor_job(
+                    auth_module.list_owned_dlklap_devices, str(username), str(password)
+                )
+            except auth_module.DLKLAPProvisioningError:
+                return None
+            record = match_owner_lock(records, model=entry.data.get("model", ""),
+                                      local_id=entry.unique_id, local_mac=None)
+            return normalize_mac(record.get("mac")) if record else None
+
+        async def _checkpoint_relocation(state: dict) -> None:
+            previous = dict(private_data)
+            private_data[CONF_SESSION] = state
+            private_data[CONF_SIGNATURES_VERIFIED] = True
+            try:
+                await session_store.async_save_now()
+            except Exception:
+                private_data.clear()
+                private_data.update(previous)
+                raise
+
         if not isinstance(session_state, dict):
             if username and password:
                 try:
@@ -225,6 +270,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 session_state=session_state,
                 session_saver=_save_private_session,
                 session_refresher=_refresh_dl100_session if username and password else None,
+                relocation_refresher=_renew_at_candidate if (
+                    username and password and terminal_uuid and stable_id(device_id)
+                    and stable_id(device_id) == stable_id(entry.unique_id)
+                ) else None,
+                relocation_saver=_checkpoint_relocation,
                 model=entry.data.get("model"),
                 signatures_verified=bool(private_data.get(CONF_SIGNATURES_VERIFIED)),
             )
@@ -285,6 +335,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             device = KasaLocalDevice(entry.data[CONF_HOST])
 
     coordinator = TPLinkLocalCoordinator(hass, entry, device)
+    if is_dl100:
+        coordinator._address_recovery.owner_mac_lookup = _owner_mac_lookup
     try:
         await coordinator.async_config_entry_first_refresh()
     except ConfigEntryNotReady:
@@ -361,7 +413,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(entry, data=new_data)
 
     entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    platforms = list(PLATFORMS)
+    if not is_dl100:
+        from kasa import Module
+        if device.get_module(Module.Camera) is not None:
+            platforms.append(Platform.CAMERA)
+        if any(target.get_module(Module.Clean) is not None for target in [device, *device.children]):
+            platforms.append(Platform.VACUUM)
+    coordinator.platforms = platforms
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
 
     if hasattr(device, "async_disconnect"):
         entry.async_on_unload(device.async_disconnect)
@@ -370,7 +430,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload an entry."""
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(
+        entry, entry.runtime_data.platforms
+    )
     if unloaded and entry.runtime_data.session_store is not None:
         await entry.runtime_data.session_store.async_flush()
     return unloaded
@@ -380,4 +442,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete saved account credentials and sessions with their device."""
     await lock_store(hass, entry.entry_id).async_remove()
     await kasa_credential_store(hass, entry.entry_id).async_remove()
+    from .camera_credentials import camera_store
+    await camera_store(hass, entry.entry_id).async_remove()
+    from .energy_history import history_store
+    await history_store(hass, entry.entry_id).async_remove()
 

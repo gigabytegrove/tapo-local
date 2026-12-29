@@ -1,4 +1,4 @@
-"""Opt-in, bounded, identity-verified automatic lock address recovery."""
+"""Bounded, identity-verified automatic lock address recovery."""
 
 from __future__ import annotations
 
@@ -9,17 +9,20 @@ import time
 from typing import Any
 
 from .const import (
-    CONF_AUTO_RECOVERY, CONF_RECOVERY_NETWORK, DOMAIN, SUPPORTED_LOCK_MODELS,
+    CONF_AUTO_RECOVERY, CONF_MAC, CONF_RECOVERY_NETWORK, DOMAIN, SUPPORTED_LOCK_MODELS,
     lock_base_model,
 )
 from .dlklap_backend import DLKLAPLocalError
+from .lock_identity import normalize_mac
 from .network_scan import (
     async_detect_local_targets, async_scan_local_devices, validate_discovery_target,
 )
 
 _LOGGER = logging.getLogger(__name__)
 RECOVERY_COOLDOWN = 300.0
+MAX_RECOVERY_COOLDOWN = 3600.0
 DHCP_HINT_TTL = 900.0
+OWNER_LOOKUP_COOLDOWN = 21600.0
 MAX_RECOVERY_ADDRESSES = 256
 _SCAN_KEY = f"{DOMAIN}_lock_recovery"
 
@@ -52,7 +55,7 @@ def stable_identity(value: object) -> bool:
 
 def select_candidate(
     candidates: list[dict[str, str]], *, network: str, expected_id: str,
-    model: str, old_host: str, occupied_hosts: set[str],
+    model: str, old_host: str, occupied_hosts: set[str], expected_mac: str | None = None,
 ) -> str | None:
     """Treat discovery only as a hint; reject missing or ambiguous identity."""
     if not stable_identity(expected_id) or expected_id == old_host:
@@ -62,9 +65,19 @@ def select_candidate(
     for item in candidates:
         if (
             item.get("device_type") != "SMART.TAPOLOCK"
-            or item.get("device_id") != expected_id
             or lock_base_model(item.get("model")) != lock_base_model(model)
         ):
+            continue
+        reported_id = item.get("device_id")
+        reported_mac = normalize_mac(item.get("mac"))
+        known_mac = normalize_mac(expected_mac)
+        # Matching known MAC is an address hint, never identity proof.
+        # An explicitly conflicting ID or MAC cannot be a candidate.
+        if reported_id and reported_id != expected_id:
+            continue
+        if reported_mac and known_mac and reported_mac != known_mac:
+            continue
+        if reported_id != expected_id and not (known_mac and reported_mac == known_mac):
             continue
         try:
             address = ipaddress.IPv4Address(item.get("host", ""))
@@ -81,34 +94,47 @@ def select_candidate(
     return host if host != old_host and host not in occupied_hosts else None
 
 
+def recovery_state(hass):
+    """Retain hints across setup retries and entry reloads."""
+    return hass.data.setdefault(_SCAN_KEY, {"lock": asyncio.Lock(), "attempts": {}, "hints": {}, "owner_lookup": {}})
+
+
+def note_address_hint(hass, entry, host):
+    try:
+        if ("/" in host or validate_discovery_target(host) != host
+                or host == "255.255.255.255" or host == entry.data.get("host")):
+            return False
+    except ValueError:
+        return False
+    recovery_state(hass)["hints"][entry.entry_id] = (host, time.monotonic())
+    return True
+
+
+def recent_address_hint(hass, entry):
+    hints = recovery_state(hass)["hints"]
+    hint = hints.get(entry.entry_id)
+    if hint is None:
+        return None
+    host, received = hint
+    if time.monotonic() - received > DHCP_HINT_TTL or host == entry.data.get("host"):
+        hints.pop(entry.entry_id, None)
+        return None
+    return host
+
+
 class LockAddressRecovery:
     """Find one matching lock, then let its backend authenticate and adopt it."""
 
     def __init__(self, hass: Any, entry: Any) -> None:
         self.hass = hass
         self.entry = entry
-        self._dhcp_hint: tuple[str, float] | None = None
+        self.owner_mac_lookup = None
 
     def offer_hint(self, host: str) -> bool:
-        """Retain a DHCP hint without sending requests or changing the entry."""
-        try:
-            if ("/" in host or validate_discovery_target(host) != host
-                    or host == "255.255.255.255"
-                    or host == self.entry.data.get("host")):
-                return False
-        except ValueError:
-            return False
-        self._dhcp_hint = (host, time.monotonic())
-        return True
+        return note_address_hint(self.hass, self.entry, host)
 
     def _recent_hint(self) -> str | None:
-        if self._dhcp_hint is None:
-            return None
-        host, received = self._dhcp_hint
-        if time.monotonic() - received > DHCP_HINT_TTL:
-            self._dhcp_hint = None
-            return None
-        return host
+        return recent_address_hint(self.hass, self.entry)
 
     async def _network(self, old_host: str) -> str | None:
         explicit = validate_recovery_network(
@@ -138,7 +164,7 @@ class LockAddressRecovery:
 
     async def try_recover(self, device: Any) -> dict[str, Any] | None:
         hint = self._recent_hint()
-        scan_enabled = self.entry.options.get(CONF_AUTO_RECOVERY) is True
+        scan_enabled = self.entry.options.get(CONF_AUTO_RECOVERY, True) is True
         if (
             (not scan_enabled and hint is None)
             or lock_base_model(self.entry.data.get("model")) not in SUPPORTED_LOCK_MODELS
@@ -156,22 +182,24 @@ class LockAddressRecovery:
             return None
 
         # One automatic scan at a time per HA instance, including setup retries.
-        shared = self.hass.data.setdefault(_SCAN_KEY, {"lock": asyncio.Lock(), "attempts": {}})
+        shared = recovery_state(self.hass)
         guard = shared["lock"]
         if guard.locked():
             return None
         async with guard:
             now = time.monotonic()
             attempts = shared["attempts"]
-            last = attempts.get(self.entry.entry_id)
-            if last is not None and now - last < RECOVERY_COOLDOWN:
+            last, delay = attempts.get(self.entry.entry_id, (None, RECOVERY_COOLDOWN))
+            if last is not None and now - last < delay:
                 return None
-            attempts[self.entry.entry_id] = now
+            attempts[self.entry.entry_id] = (
+                now, RECOVERY_COOLDOWN if last is None else min(delay * 2, MAX_RECOVERY_COOLDOWN)
+            )
             try:
                 if hint is not None:
                     # One hint attempt per cooldown; never scan or probe other
                     # candidates in the same recovery transaction.
-                    self._dhcp_hint = None
+                    shared["hints"].pop(self.entry.entry_id, None)
                     host = hint
                     if host == old_host or host in self._occupied_hosts():
                         return None
@@ -185,8 +213,30 @@ class LockAddressRecovery:
                     host = select_candidate(
                         candidates, network=network, expected_id=expected_id,
                         model=self.entry.data.get("model", ""), old_host=old_host,
-                        occupied_hosts=self._occupied_hosts(),
+                        occupied_hosts=self._occupied_hosts(), expected_mac=self.entry.data.get(CONF_MAC),
                     )
+                    # A cloud-owner MAC is only a temporary discovery hint for
+                    # the exact saved identity. Never register it as signed LAN proof.
+                    if (host is None and not self.entry.data.get(CONF_MAC)
+                            and self.owner_mac_lookup is not None
+                            and any(
+                                item.get("device_type") == "SMART.TAPOLOCK"
+                                and lock_base_model(item.get("model")) == lock_base_model(self.entry.data.get("model"))
+                                and not item.get("device_id")
+                                and normalize_mac(item.get("mac"))
+                                for item in candidates
+                            )):
+                        owner_attempts = shared["owner_lookup"]
+                        last_owner = owner_attempts.get(self.entry.entry_id)
+                        if last_owner is None or now - last_owner >= OWNER_LOOKUP_COOLDOWN:
+                            owner_attempts[self.entry.entry_id] = now
+                            mac = await self.owner_mac_lookup()
+                            if mac:
+                                host = select_candidate(
+                                    candidates, network=network, expected_id=expected_id,
+                                    model=self.entry.data.get("model", ""), old_host=old_host,
+                                    occupied_hosts=self._occupied_hosts(), expected_mac=mac,
+                                )
                     if host is None:
                         return None
 
@@ -194,7 +244,7 @@ class LockAddressRecovery:
                     return (
                         self.entry.unique_id == expected_id
                         and self.entry.data.get("host") == old_host
-                        and (hint is not None or self.entry.options.get(CONF_AUTO_RECOVERY) is True)
+                        and (hint is not None or self.entry.options.get(CONF_AUTO_RECOVERY, True) is True)
                         and host not in self._occupied_hosts()
                         and any(
                             other is self.entry
@@ -211,11 +261,14 @@ class LockAddressRecovery:
                     if not changed:
                         raise RuntimeError("Lock recovery could not update the address")
 
+                renewal = {"renew": True} if getattr(device, "supports_relocation_renewal", False) is True else {}
                 result = await device.async_relocate(
                     host, expected_id=expected_id,
-                    can_commit=can_commit, commit_host=commit_host,
+                    can_commit=can_commit, commit_host=commit_host, **renewal,
                 )
                 if result is not None:
+                    attempts.pop(self.entry.entry_id, None)
+                    shared["hints"].pop(self.entry.entry_id, None)
                     _LOGGER.info("Recovered lock address from %s to %s", old_host, host)
                 return result
             except (ValueError, OSError, TimeoutError, DLKLAPLocalError):

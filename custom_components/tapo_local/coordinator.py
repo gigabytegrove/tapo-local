@@ -27,7 +27,7 @@ from .const import (
     TRANSPORT_DLKLAP,
     TRANSPORT_XOR,
 )
-from .dlklap_backend import DLKLAPConnectionError
+from .dlklap_backend import DLKLAPConnectionError, DLKLAPSessionError
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
 from .polling import PollGate, normalize_poll_interval, normalize_history_interval
@@ -217,15 +217,20 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
         except TPLinkLocalRuntimeError as exc:
             if self.is_lock:
-                _LOGGER.error(
-                    "DLKLAP lock %s protocol/session poll failed; device is being "
-                    "marked unavailable: %s",
-                    self.entry.title,
-                    exc,
-                )
-                raise UpdateFailed(str(exc)) from exc
-            await self._async_check_legacy_transport()
-            raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
+                recovered = None
+                if (isinstance(exc, DLKLAPSessionError) and self._address_recovery is not None
+                        and self._address_recovery._recent_hint() is not None):
+                    recovered = await self._address_recovery.try_recover(self.device)
+                if recovered is None:
+                    _LOGGER.error(
+                        "DLKLAP lock %s protocol/session poll failed; device is being "
+                        "marked unavailable: %s", self.entry.title, exc,
+                    )
+                    raise UpdateFailed(str(exc)) from exc
+                data = recovered
+            else:
+                await self._async_check_legacy_transport()
+                raise UpdateFailed(f"{device_label(self.entry)}: {exc}") from exc
 
         if self.is_lock and self._consecutive_connection_failures:
             _LOGGER.info(

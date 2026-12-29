@@ -51,6 +51,18 @@ def smart_connection_from_discovery(
     if family.startswith("IOT.") and encryption != "KLAP":
         return None
 
+    # python-kasa uses explicit SSL AES for cameras/doorbells, and
+    # SSL or KLAP for vacuums. Never guess an incompatible transport.
+    https = scheme.get("is_support_https", False)
+    if type(https) is not bool:
+        return None
+    if family in {"SMART.IPCAMERA", "SMART.TAPODOORBELL"} and (
+        encryption != "AES" or not https
+    ):
+        return None
+    if family == "SMART.TAPOROBOVAC" and not https:
+        return None
+
     login_version = scheme.get("lv")
     if login_version not in (None, ""):
         try:
@@ -73,7 +85,7 @@ def smart_connection_from_discovery(
         "device_family": family,
         "encryption_type": encryption,
         "login_version": login_version,
-        "https": bool(scheme.get("is_support_https", False)),
+        "https": https,
         "http_port": http_port,
     }
 

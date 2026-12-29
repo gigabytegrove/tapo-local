@@ -1,6 +1,6 @@
 # Automatic lock address recovery (development)
 
-0.8.0 makes this optional recovery feature available to DL100, DL105, DL110 and DL130. Physical recovery qualification remains outstanding.
+0.9.0 enables bounded recovery scans by default for supported DLKLAP locks unless the option was explicitly disabled. Physical recovery qualification remains outstanding.
 
 ## Enable for a test lock
 
@@ -20,11 +20,11 @@
 
 ## What must be proven
 
-Discovery must advertise the same saved persistent device ID and model. An encrypted read-only probe using the existing session must authenticate response signatures and return the same device ID. DL110 uses authenticated get_device_info for the missing identity; DL105 uses it when the status responses lack the ID. A verified move preserves the existing device calibration. Physical recovery confirmation remains outstanding; offline fixtures do not establish hardware compatibility.
+Discovery must advertise the same saved persistent device ID and model, or match a known MAC without contradictory identity. A MAC from an exact authenticated owner record can be used as a temporary hint only. An encrypted read-only probe using the existing session must authenticate response signatures and return the same device ID. DL110 uses authenticated get_device_info for the missing identity; DL105 uses it when the status responses lack the ID. A verified move preserves the existing device calibration. Physical recovery confirmation remains outstanding; offline fixtures do not establish hardware compatibility.
 
-The integration will not select a device by its nickname, model alone, or former IP address. It will not adopt ambiguous candidates, an address occupied by another configured Tapo Local entry, an out-of-scope address, an expired session, or an unverified response. Candidate verification does not send bolt commands or use cloud credentials. It does use the existing local session over the LAN. An attempted probe can advance the in-memory session sequence.
+The integration will not select a device by its nickname, model alone, or former IP address. It will not adopt ambiguous candidates, an address occupied by another configured Tapo Local entry, an out-of-scope address, or an unverified response. Candidate verification never sends bolt commands. On explicit HTTP 403, a uniquely matched candidate can use saved owner authorization to renew a session; bad signatures never permit renewal. It does use the existing local session over the LAN. An attempted probe can advance the in-memory session sequence.
 
-Automatic scans use TDP over UDP 20002/20004, never legacy TCP sweeps, and are limited to 256 addresses. A recovery attempt is limited to once every five minutes per entry, with one scan at a time per Home Assistant instance. This first implementation triggers on connection failures, not protocol or authentication failures.
+Automatic scans use TDP over UDP 20002/20004, never legacy TCP sweeps, and are limited to 256 addresses. Recovery backs off from five minutes to one hour per entry, with one scan at a time per Home Assistant instance. A recent matching DHCP hint may also trigger recovery after a session failure. Exact owner MAC lookup is limited to once every six hours per entry and only after an incomplete matching scan. Occupied addresses and missing-session startup relocation still need manual reconfiguration.
 
 ## Troubleshooting and rollback
 
@@ -32,4 +32,4 @@ If no verified address is found, the original configuration entry and address re
 
 For diagnostic testing, enable debug logging for Tapo Local, reproduce the failure, and review the discovery/recovery messages. Share only the outcome and sanitized firmware/model details: never share account credentials, cookies, keys, session exports, complete device IDs or unredacted network captures.
 
-To disable recovery, turn the option off. To revert the software, redownload the previous nightly from HACS and restart. Keep existing entries intact; check compatibility with the older release; keep existing working entries and private sessions.
+To disable automatic network scans, turn the option off. Matching DHCP hints can still be verified without scanning. To revert the software, redownload the previous nightly from HACS and restart. Keep existing entries intact; check compatibility with the older release; keep existing working entries and private sessions.

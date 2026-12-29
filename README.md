@@ -36,7 +36,7 @@
 **Legacy Kasa PIR motion switches:** Tapo Local exposes live motion, sensitivity, range, enable/disable and signal diagnostics. Since 0.8.8, supported legacy XOR motion switches also expose Motion inactivity timeout (milliseconds) and Safe restart, which rearms an already-enabled PIR after restarting the same verified device. Connection recycling is optional per device, off by default and experimental; it is not a proven fix for firmware lockups. See [PIR maintenance](docs/PIR_MAINTENANCE.md).
 
 
-Supported hub alarm modules can expose native sirens, and supported hub-connected thermostat modules can expose climate controls. Lights offering built-in effects expose those in the native light entity. Connection health diagnostics are available without additional polling. Lock access-history intervals are independently configurable from 10–3600 seconds (default 120); reads remain within scheduled device polls. See [native capabilities](docs/NATIVE_CAPABILITIES.md).
+Supported hub alarm modules can expose native sirens, and supported hub-connected thermostat modules can expose climate controls. Lights offering built-in effects expose those in the native light entity. Connection health diagnostics are available without additional polling. Lock access-history intervals are independently configurable from 10–3600 seconds (default 120); reads remain within scheduled device polls. Direct RTSP camera/doorbell streaming, native vacuum control and explicit daily energy-history import are also available on devices exposing those capabilities. See [native capabilities](docs/NATIVE_CAPABILITIES.md).
 
 You can add compatible smart switches, plugs, lights, fans, and sensors to Home Assistant. Supported locks appear as normal Home Assistant lock entities. Your Home Assistant automations can then use those entities.
 
@@ -164,7 +164,7 @@ Keep your working configuration entries. HACS updates replace the integration co
 
 The currently documented hands-on test models are **KS200, KS200M, DL100, DL130 and DL110**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
 
-**Not currently offered as first-class platforms:** cameras, video doorbells, robot vacuums, and live button-press events from S200B/S200D.
+**Development 0.9.0:** Native camera/doorbell RTSP live view and vacuum entities are capability-gated and require physical qualification. Live button-press events from S200B/S200D are not offered.
 
 ## Privacy and network use
 
@@ -195,7 +195,7 @@ DL100, DL105, DL110, DL130 and DLW10 automatically attempt signed local access-r
 
 ## Experimental automatic lock address recovery
 
-DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP recovery in Configure. This feature is experimental and disabled by default. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md).
+Supported DLKLAP entries use bounded, identity-verified IP recovery. In 0.9.0 automatic scans default to enabled unless previously disabled; users can disable scans in Configure. Physical qualification is pending. See [automatic address recovery testing](docs/LOCK_ADDRESS_RECOVERY.md).
 
 ## Development and releases
 

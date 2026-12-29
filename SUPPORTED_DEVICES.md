@@ -234,16 +234,13 @@ DL105 (US) firmware 1.0.12 signed access history and corrected doorbell recognit
 
 The DLW10 is supported through the shared native DLKLAP backend, including standard lock control, lock status, battery reporting and capability-dependent access records. Added in response to issue #29. Physical hardware confirmation is pending.
 
-## Not yet advertised
+## Camera, doorbell, vacuum and energy history (0.9.0 development)
 
-Tapo Local intentionally does not claim first-class support for these categories yet, even where python-kasa can communicate with some models:
+- Direct-connected cameras and video doorbells exposing the python-kasa Camera module and RTSP endpoint can provide native live view and snapshots with a separately configured local camera account. Hub child streams and proprietary visitor events are not implied.
+- Robot vacuums exposing the Clean module can provide native state and supported actions.
+- Energy modules with actual daily statistics can import completed-day kWh totals explicitly into a separate Recorder statistic.
 
-- cameras
-- doorbells
-- robot vacuums
-- button-event remotes requiring live event delivery
-
-Those need dedicated Home Assistant platform behavior before they are considered supported by Tapo Local.
+These capabilities have automated coverage but are not yet physically qualified. Button-event remotes requiring live event delivery and TPAP transport remain unsupported.
 
 ## Firmware and hardware revisions
 

@@ -45,6 +45,10 @@ class DLKLAPSessionError(DLKLAPLocalError):
     """Saved DLKLAP session is missing, invalid, or rejected."""
 
 
+class DLKLAPRejectedSessionError(DLKLAPSessionError):
+    """An explicit HTTP 403 rejection, not a malformed or unsigned response."""
+
+
 class DLKLAPAuthError(DLKLAPSessionError, TPLinkLocalAuthError):
     """TP-Link refused the saved owner account; new credentials are needed."""
 
@@ -194,6 +198,8 @@ class DLKLAPLocalDevice:
         session_state: dict[str, Any],
         session_saver: SessionSaver | None = None,
         session_refresher: SessionRefresher | None = None,
+        relocation_refresher: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
+        relocation_saver: SessionSaver | None = None,
         timeout: float = 5.0,
         model: str | None = None,
         signatures_verified: bool = False,
@@ -207,6 +213,8 @@ class DLKLAPLocalDevice:
         self._session = DLKLAPLocalSession.from_state(session_state)
         self._session_saver = session_saver
         self._session_refresher = session_refresher
+        self._relocation_refresher = relocation_refresher
+        self._relocation_saver = relocation_saver
         self._request_lock = asyncio.Lock()
         self._require_response_signature = False
         # Once this lock has proven that it signs responses, an unsigned or
@@ -423,7 +431,7 @@ class DLKLAPLocalDevice:
                             "DLKLAP rejected the saved local session (HTTP 403)"
                         )
                         continue
-                    raise DLKLAPSessionError(
+                    raise DLKLAPRejectedSessionError(
                         "DLKLAP rejected the saved local session (HTTP 403)"
                     )
                 if status != 200:
@@ -476,6 +484,10 @@ class DLKLAPLocalDevice:
 
             raise DLKLAPSessionError("DLKLAP session retry exhausted")
 
+    @property
+    def supports_relocation_renewal(self) -> bool:
+        return self._relocation_refresher is not None and not self.read_only
+
     async def async_relocate(
         self,
         host: str,
@@ -483,11 +495,13 @@ class DLKLAPLocalDevice:
         expected_id: str,
         can_commit: Callable[[], bool],
         commit_host: Callable[[], None],
+        renew: bool = False,
     ) -> dict[str, Any] | None:
-        """Verify a rediscovered lock using only its existing session.
+        """Verify and adopt a new address without replaying physical writes.
 
-        No cloud authorization, write commands, or session replay during
-        relocation. Require signed replies and exact identity before adoption.
+        Only a positive HTTP 403 can trigger owner-authorized renewal on a
+        matched address hint. New keys remain isolated until signed identity
+        verification succeeds; bad signatures do not authorize renewal.
         """
         if not expected_id or host == self.host:
             return None
@@ -505,8 +519,24 @@ class DLKLAPLocalDevice:
             )
             candidate._read_only = True
             candidate._require_response_signature = True
+            renewed = False
             try:
-                state = await candidate.get_state()
+                try:
+                    state = await candidate.get_state()
+                except DLKLAPRejectedSessionError:
+                    refresher = self._relocation_refresher
+                    if not renew or not self.supports_relocation_renewal or not can_commit() or refresher is None:
+                        raise
+                    self._session.seq = max(self._session.seq, candidate._session.seq)
+                    session = await refresher(host)
+                    candidate = DLKLAPLocalDevice(
+                        host, session_state=session, timeout=self.timeout, model=self.model,
+                        signatures_verified=True,
+                    )
+                    candidate._read_only = True
+                    candidate._require_response_signature = True
+                    renewed = True
+                    state = await candidate.get_state()
                 if is_experimental_lock_model(self.model):
                     info = state["sysinfo"]
                     records = [info]
@@ -526,13 +556,14 @@ class DLKLAPLocalDevice:
                                 info[key] = flattened[key]
                     elif not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
                         return None
-            except DLKLAPLocalError:
+            except (DLKLAPLocalError, OSError, ValueError, TimeoutError):
                 _LOGGER.debug("Address recovery saved-session verification failed")
                 return None
             finally:
                 # Do not reuse key/IV sequence values already attempted by the
                 # candidate, even when its response is missing or rejected.
-                self._session.seq = max(self._session.seq, candidate._session.seq)
+                if not renewed:
+                    self._session.seq = max(self._session.seq, candidate._session.seq)
 
             info = state["sysinfo"]
             observed = [info[key] for key in ("device_id", "deviceId") if info.get(key)]
@@ -547,10 +578,18 @@ class DLKLAPLocalDevice:
 
             # Candidate is the same authenticated device. Its sequence is now
             # authoritative. Persist before changing the configured address.
+            previous_session = self._session
+            previous_signatures = self.signatures_verified
             self._session = candidate._session
+            self.signatures_verified = True
             try:
-                await self._persist_session()
+                if self._relocation_saver is not None:
+                    await self._relocation_saver(self.export_session())
+                else:
+                    await self._persist_session()
             except Exception as exc:
+                self._session = previous_session
+                self.signatures_verified = previous_signatures
                 raise DLKLAPLocalError("Could not save verified lock recovery session") from exc
             if not can_commit():
                 return None

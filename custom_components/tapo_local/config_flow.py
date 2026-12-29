@@ -21,6 +21,7 @@ from homeassistant.helpers.importlib import async_import_module
 
 from .const import (
     CONF_CREDENTIALS_HASH,
+    CONF_CAMERA_USERNAME, CONF_CAMERA_PASSWORD, CONF_CAMERA_CLEAR,
     CONF_CLOUD_PASSWORD,
     CONF_CLOUD_USERNAME,
     CONF_DL100_DEVICE_ID,
@@ -68,7 +69,7 @@ from .discovery import (
     smart_connection_from_discovery,
 )
 from .network_scan import async_scan_selected_networks, validate_discovery_target
-from .lock_recovery import validate_recovery_network
+from .lock_recovery import validate_recovery_network, note_address_hint
 from .polling import normalize_poll_interval, validate_poll_interval, normalize_history_interval
 from .transport_migration import (
     STATUS_UNREACHABLE,
@@ -831,25 +832,27 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         if entry is None:
             return self.async_abort(reason="no_devices_found")
-        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
-            # Do not use the ordinary Kasa backend for locks. A matching MAC is
-            # a hint only; the coordinator verifies the existing signed session
-            # after a failed state poll, including hints received while healthy.
-            if entry.state is config_entries.ConfigEntryState.LOADED:
-                recovery = getattr(entry.runtime_data, "_address_recovery", None)
-                if recovery is not None and recovery.offer_hint(host):
-                    return self.async_abort(reason="lock_recovery_hint_saved")
-            return self.async_abort(reason="already_configured")
-        if entry.data.get(CONF_HOST) == host or (
-            entry.state is config_entries.ConfigEntryState.LOADED
-            and entry.runtime_data.last_update_success
-        ):
+        if entry.data.get(CONF_HOST) == host:
             return self.async_abort(reason="already_configured")
         try:
             ipaddress.ip_address(str(entry.data.get(CONF_HOST)))
         except ValueError:
-            # A hostname chosen by the user already follows DHCP changes.
             return self.async_abort(reason="already_configured")
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
+            # A private LAN DHCP hint survives setup retries. Do not contact
+            # the new address here or change a loaded lock's session.
+            if note_address_hint(self.hass, entry, host):
+                if entry.state is not config_entries.ConfigEntryState.LOADED:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="lock_recovery_hint_saved")
+            return self.async_abort(reason="already_configured")
+        if (entry.state is config_entries.ConfigEntryState.LOADED
+                and entry.runtime_data.last_update_success):
+            # A one-shot DHCP notice can arrive before a scheduled poll sees
+            # the move. Refresh through the same ten-second per-device gate.
+            await entry.runtime_data.async_refresh()
+            if entry.runtime_data.last_update_success:
+                return self.async_abort(reason="already_configured")
         await self.async_set_unique_id(entry.unique_id)
 
         try:
@@ -1790,6 +1793,10 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
             bool(getattr(getattr(runtime, "device", None), "supports_pir_maintenance", False))
             or self.config_entry.options.get(CONF_CLOSE_CONNECTION_AFTER_POLL) is True
         )
+        # Only direct camera and doorbell entries can configure local RTSP.
+        can_stream = not is_lock and self.config_entry.data.get(CONF_DEVICE_FAMILY) in {
+            "SMART.IPCAMERA", "SMART.TAPODOORBELL"
+        }
         default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -1813,6 +1820,19 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 user_input.pop(CONF_LOCK_HISTORY_INTERVAL, None)
             if not can_recycle_pir:
                 user_input.pop(CONF_CLOSE_CONNECTION_AFTER_POLL, None)
+            camera_username = user_input.pop(CONF_CAMERA_USERNAME, "")
+            camera_password = user_input.pop(CONF_CAMERA_PASSWORD, "")
+            camera_clear = user_input.pop(CONF_CAMERA_CLEAR, False)
+            if can_stream and (camera_username or camera_password or camera_clear):
+                if camera_clear and (camera_username or camera_password):
+                    errors["base"] = "camera_credentials_incomplete"
+                elif not camera_clear and not (
+                    isinstance(camera_username, str) and camera_username.strip()
+                    and isinstance(camera_password, str) and camera_password
+                    and len(camera_username) <= 256 and len(camera_password) <= 256
+                ):
+                    errors["base"] = "camera_credentials_incomplete"
+
             calibrate = user_input.pop("calibrate_lock_status", False)
             # Ignore and retire the legacy separate control switch.
             user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
@@ -1843,6 +1863,20 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 except ValueError:
                     errors[CONF_RECOVERY_NETWORK] = "invalid_recovery_network"
             if not errors:
+                if can_stream and (camera_clear or camera_username):
+                    from .camera_credentials import camera_store
+                    store = camera_store(self.hass, self.config_entry.entry_id)
+                    if camera_clear:
+                        await store.async_remove()
+                    else:
+                        await store.async_save({
+                            CONF_CAMERA_USERNAME: camera_username.strip(),
+                            CONF_CAMERA_PASSWORD: camera_password,
+                        })
+                    # Changing only the private store still needs a reload.
+                    user_input["camera_credentials_revision"] = (
+                        int(saved_options.get("camera_credentials_revision", 0)) + 1
+                    )
                 return self.async_create_entry(
                     title="", data={**saved_options, **user_input}
                 )
@@ -1864,6 +1898,13 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     CONF_LOCK_HISTORY_INTERVAL, DEFAULT_LOCK_HISTORY_INTERVAL)),
             )] = vol.All(vol.Coerce(int), vol.Range(
                 min=MIN_LOCK_HISTORY_INTERVAL, max=MAX_LOCK_HISTORY_INTERVAL))
+        if can_stream:
+            from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+            fields[vol.Optional(CONF_CAMERA_USERNAME)] = TextSelector()
+            fields[vol.Optional(CONF_CAMERA_PASSWORD)] = TextSelector(
+                TextSelectorConfig(type=TextSelectorType.PASSWORD)
+            )
+            fields[vol.Optional(CONF_CAMERA_CLEAR, default=False)] = bool
         if can_recycle_pir:
             fields[vol.Optional(
                 CONF_CLOSE_CONNECTION_AFTER_POLL,
@@ -1877,7 +1918,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         if can_recover:
             fields.update({
                 vol.Required(
-                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, False))
+                    CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, True))
                 ): bool,
                 vol.Optional(
                     CONF_RECOVERY_NETWORK, default=str(values.get(CONF_RECOVERY_NETWORK, ""))

@@ -154,6 +154,14 @@ class KasaLocalChild:
         except (KasaException, ValueError, TypeError) as exc:
             raise TPLinkLocalBackendError(str(exc)) from exc
 
+    @property
+    def timezone(self):
+        """Return the device-reported time zone from its cached time module."""
+        try:
+            return self._device.timezone if self._device else None
+        except (KasaException, AttributeError, ValueError, KeyError):
+            return None
+
     def get_module(self, module):
         """Return an initialized module on this child."""
         try:
@@ -300,6 +308,14 @@ class KasaLocalDevice:
             feature_id in features
             for feature_id in ("brightness", "color_temperature", "hsv")
         )
+
+    @property
+    def timezone(self):
+        """Return the device-reported time zone from its cached time module."""
+        try:
+            return self._device.timezone if self._device else None
+        except (KasaException, AttributeError, ValueError, KeyError):
+            return None
 
     def get_module(self, module):
         """Return an initialized public python-kasa capability module."""

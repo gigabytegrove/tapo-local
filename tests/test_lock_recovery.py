@@ -163,6 +163,39 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             ))
             post.assert_not_called()
 
+    async def test_relocation_renews_only_after_403_and_commits_signed_identity(self):
+        from copy import deepcopy
+        device = self.make_device()
+        new_session = deepcopy(device.export_session())
+        new_session["seq"] = 10
+        new_session["local_seed"] = base64.b64encode(b"N" * 16).decode()
+        device._relocation_refresher = AsyncMock(return_value=new_session)
+        commits = []
+        def post(dev, body, seq):
+            if dev._session.seq > 1000:
+                return 403, b""
+            return self.post(dev, body, seq)
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True, side_effect=post):
+            state = await device.async_relocate(
+                "172.20.0.99", expected_id="stable-lock-id", renew=True,
+                can_commit=lambda: True, commit_host=lambda: commits.append(device.host),
+            )
+        self.assertIsNotNone(state)
+        self.assertEqual(commits, ["172.20.0.99"])
+        self.assertEqual(device.export_session()["seq"], 12)
+        device._relocation_refresher.assert_awaited_once_with("172.20.0.99")
+
+    async def test_relocation_never_renews_after_invalid_signature(self):
+        device = self.make_device()
+        device._relocation_refresher = AsyncMock()
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
+                          side_effect=lambda dev, body, seq: self.post(dev, body, seq, signed=False)):
+            self.assertIsNone(await device.async_relocate(
+                "172.20.0.99", expected_id="stable-lock-id", renew=True,
+                can_commit=lambda: True, commit_host=lambda: self.fail("unexpected move"),
+            ))
+        device._relocation_refresher.assert_not_awaited()
+
     async def test_calibrated_models_can_relocate_using_signed_device_info(self):
         for model in ("DL105", "DL110"):
             for identity in ("stable-lock-id", "wrong-lock"):
@@ -263,6 +296,38 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.entry.data["host"], "172.20.0.99")
         self.assertEqual(len(self.updates), 1)
 
+    async def test_hint_survives_reload(self):
+        self.assertTrue(self.service.offer_hint("172.20.0.99"))
+        self.service = recovery.LockAddressRecovery(self.hass, self.entry)
+        self.assertEqual(self.service._recent_hint(), "172.20.0.99")
+
+    async def test_matching_mac_can_find_lock_without_discovery_id(self):
+        self.entry.data["mac"] = "AA:BB:CC:DD:EE:FF"
+        packet = advertised()
+        packet["device_id"] = ""
+        packet["mac"] = "aabbccddeeff"
+        self.device.async_relocate.return_value = None
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=[packet])):
+            await self.service.try_recover(self.device)
+        self.device.async_relocate.assert_awaited_once()
+        self.assertEqual(self.device.async_relocate.await_args.args[0], "172.20.0.99")
+
+    async def test_owner_mac_lookup_is_temporary_and_requires_signed_relocation(self):
+        packet = advertised()
+        packet["device_id"] = ""
+        packet["mac"] = "aabbccddeeff"
+        self.service.owner_mac_lookup = AsyncMock(return_value="aabbccddeeff")
+        self.device.async_relocate.return_value = None
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock(return_value=[packet])):
+            await self.service.try_recover(self.device)
+            self.service.owner_mac_lookup.assert_awaited_once()
+            self.device.async_relocate.assert_awaited_once()
+            self.assertEqual(self.updates, [])
+            self.assertNotIn("mac", self.entry.data)
+            recovery.recovery_state(self.hass)["attempts"].clear()
+            await self.service.try_recover(self.device)
+            self.service.owner_mac_lookup.assert_awaited_once()
+
     async def test_disabled_and_ambiguous_do_not_probe(self):
         self.entry.options["auto_recovery"] = False
         with patch.object(recovery, "async_scan_local_devices", new=AsyncMock()) as scanner:
@@ -320,6 +385,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.UpdateFailed = UpdateFailed
         namespace = {
             "Any": object, "DLKLAPConnectionError": backend.DLKLAPConnectionError,
+            "DLKLAPSessionError": backend.DLKLAPSessionError,
             "TPLinkLocalRuntimeError": backend.TPLinkLocalRuntimeError,
             "TPLinkLocalAuthError": backend.TPLinkLocalAuthError,
             "UpdateFailed": UpdateFailed, "deepcopy": copy.deepcopy,
@@ -342,7 +408,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=backend.DLKLAPConnectionError("fixture connection failure")
             ), async_read_access=AsyncMock(side_effect=backend.DLKLAPLocalError("unsupported access read"))),
             _address_recovery=types.SimpleNamespace(
-                try_recover=AsyncMock(return_value=self.new_data)
+                try_recover=AsyncMock(return_value=self.new_data), _recent_hint=lambda: None
             ),
         )
 

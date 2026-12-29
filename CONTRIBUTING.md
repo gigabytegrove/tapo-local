@@ -32,7 +32,7 @@ python3 tools/render_release_notes.py "$(python3 -c 'import json; from pathlib i
 The Home Assistant end-to-end tests run the integration inside a real Home Assistant core against a simulated HS300. They need a separate environment with the Python version required by the current Home Assistant release, and local ports TCP 9999 and UDP 20002 must be free:
 
 ~~~bash
-python3 -m pip install pytest-homeassistant-custom-component 'python-kasa==0.13.0'
+python3 -m pip install 'pytest-homeassistant-custom-component==0.13.316' 'python-kasa==0.13.0' 'PyTurboJPEG==1.8.0' 'ha-ffmpeg==3.2.2' 'av==16.0.1' 'habluetooth==6.1.0' 'bluetooth-data-tools==1.28.4'
 python3 -m pytest tests/ha -o asyncio_mode=auto
 ~~~
 

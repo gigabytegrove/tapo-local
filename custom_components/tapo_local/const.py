@@ -22,6 +22,9 @@ CONF_HTTPS = "https"
 CONF_HTTP_PORT = "http_port"
 CONF_CREDENTIALS_HASH = "credentials_hash"
 CONF_MAC = "mac"
+CONF_CAMERA_USERNAME = "camera_username"
+CONF_CAMERA_PASSWORD = "camera_password"
+CONF_CAMERA_CLEAR = "camera_clear_credentials"
 CONF_CLOUD_USERNAME = "cloud_username"
 CONF_CLOUD_PASSWORD = "cloud_password"
 CONF_TERMINAL_UUID = "terminal_uuid"
@@ -74,6 +77,9 @@ SUPPORTED_SMART_FAMILIES = {
     "SMART.TAPOSWITCH",
     "SMART.KASAHUB",
     "SMART.TAPOHUB",
+    "SMART.IPCAMERA",
+    "SMART.TAPODOORBELL",
+    "SMART.TAPOROBOVAC",
 }
 
 SUPPORTED_SMART_DEVICE_TYPES = {
@@ -85,6 +91,9 @@ SUPPORTED_SMART_DEVICE_TYPES = {
     "LightStrip",
     "Hub",
     "Fan",
+    "Camera",
+    "Doorbell",
+    "Vacuum",
 }
 
 PIR_MODULE = "smartlife.iot.PIR"

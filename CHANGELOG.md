@@ -10,9 +10,14 @@
 - Configurable lock access-history interval from 10–3600 seconds (default 120). Reads remain part of the normal state poll; failed history reads back off at least 600 seconds.
 - Cache-only connection health diagnostics and optional disabled-by-default diagnostic sensors for last successful poll, result, duration and consecutive failures. A retained last-known lock state is marked stale in the health data.
 
+- Native camera live view and cached snapshots for direct-connected devices exposing an RTSP endpoint; configure a separate local camera account through the integration's options. Supported privacy control uses the local Camera module.
+- Native vacuum entities for devices exposing the Clean module, including supported start, pause, return to dock, fan speed and status.
+- Explicit energy-history import for devices exposing daily consumption statistics, using a separate Recorder statistic and completed calendar-day totals. Repeated imports update the same statistic without adding duplicate consumption.
+
 ### Fixed
 
-- Register a lock MAC only when a fresh signed state proves the exact saved identity and model. A matching DHCP notification can retain an address hint, even while the previous address still works. Recovery tests that hint only after connection failures, using the existing signed session; no scan or cloud authorization is performed for the hint. Existing scan opt-in is unchanged.
+- Lock recovery now retains DHCP hints across entry reloads and accepts matching known MAC discovery hints when a device ID is absent. Scans default to enabled unless previously disabled, are scoped to a real adapter or configured private /24 or smaller and back off from five minutes to one hour. An authenticated exact owner lookup is available only after a relevant incomplete discovery result; the MAC is a temporary hint, not signed proof.
+- On a uniquely matched relocation candidate, explicit HTTP 403 may trigger owner-authorized session renewal when saved authorization is available. A signed read of the exact lock and model must succeed before the new session and address are adopted. Invalid signatures never authorize renewal.
 - Distinguish advertised TPAP authentication from other unsupported transports during discovery. TPAP itself is not yet implemented.
 
 ### Upgrade notes
@@ -21,7 +26,7 @@ Existing entries, sessions, calibration, entity identities and the ten-second po
 
 ### Known limitations
 
-Native alarm, thermostat and lighting-effect operations need hardware qualification. A DHCP hint is available for loaded locks with a verified MAC; locks that do not report identity and MAC in signed state continue to need manual address reconfiguration or the existing optional scan. The full PR #28 reconciliation, TPAP transport, cameras, robot vacuums and historical energy import are not part of this development milestone.
+New native platforms, energy import and recovery changes need physical hardware qualification. Camera streaming requires a model that exposes RTSP and separate local credentials; hub-child video and proprietary camera events are not supported. Energy history requires actual daily statistics, an hourly-aligned device time zone and Home Assistant Recorder; hourly consumption is not reconstructed. The statistic is separate from live consumption; do not count both as the same energy source. Address swaps involving occupied configuration entries and missing-session relocation still require manual reconfiguration. TPAP transport remains unsupported pending a compatible upstream implementation.
 
 ## 0.8.8
 
