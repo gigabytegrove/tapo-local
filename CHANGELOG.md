@@ -8,6 +8,10 @@
 - Safe restart restarts a supported PIR switch, waits for it to return, verifies its identity and rearms the PIR only if it was enabled before restart. The ordinary Restart button is unchanged.
 - An optional per-device Recycle legacy PIR connection after polling setting closes the XOR TCP socket after successful polls without discarding cached features. Off by default; not applied to non-PIR, KLAP or lock devices.
 
+### Fixed
+
+- Preserve child outlet registration on Home Assistant versions that still use the older identifier-based parent-link API, while retaining the registry-ID API on newer versions. Existing device and entity identities are unchanged.
+
 ### Upgrade notes
 
 Update through HACS and restart Home Assistant. Existing configuration, sessions and entity identities are retained. To try connection recycling, open the motion switch's Tapo Local configuration options and enable it explicitly.
