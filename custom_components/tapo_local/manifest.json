@@ -20,7 +20,9 @@
     "kasa"
   ],
   "requirements": [
-    "python-kasa>=0.11.0.1,<0.14.0"
+    "python-kasa>=0.11.0.1,<0.14.0",
+    "ecdsa==0.19.1",
+    "passlib==1.7.4"
   ],
   "version": "0.9.0"
 }

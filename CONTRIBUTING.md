@@ -22,7 +22,7 @@ Thanks for helping. Bug reports and device suggestions are welcome even if you d
 Use Python 3.13 in a separate development environment, from the repository root. GitHub Actions are disabled and must not be added; all validation and publication are maintainer-controlled.
 
 ~~~bash
-python3 -m pip install 'python-kasa[speedups]==0.11.0.1'
+python3 -m pip install 'python-kasa[speedups]==0.11.0.1' 'ecdsa==0.19.1' 'passlib==1.7.4'
 # Repeat the tests in separate environments for 0.12.0 and 0.13.0.
 python3 -m compileall -q custom_components/tapo_local
 python3 -m unittest discover -s tests -v
@@ -32,7 +32,7 @@ python3 tools/render_release_notes.py "$(python3 -c 'import json; from pathlib i
 The Home Assistant end-to-end tests run the integration inside a real Home Assistant core against a simulated HS300. They need a separate environment with the Python version required by the current Home Assistant release, and local ports TCP 9999 and UDP 20002 must be free:
 
 ~~~bash
-python3 -m pip install 'pytest-homeassistant-custom-component==0.13.316' 'python-kasa==0.13.0' 'PyTurboJPEG==1.8.0' 'ha-ffmpeg==3.2.2' 'av==16.0.1' 'habluetooth==6.1.0' 'bluetooth-data-tools==1.28.4'
+python3 -m pip install 'pytest-homeassistant-custom-component==0.13.316' 'python-kasa==0.13.0' 'ecdsa==0.19.1' 'passlib==1.7.4' 'PyTurboJPEG==1.8.0' 'ha-ffmpeg==3.2.2' 'av==16.0.1' 'habluetooth==6.1.0' 'bluetooth-data-tools==1.28.4'
 python3 -m pytest tests/ha -o asyncio_mode=auto
 ~~~
 

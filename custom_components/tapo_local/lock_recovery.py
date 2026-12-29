@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from .const import (
-    CONF_AUTO_RECOVERY, CONF_MAC, CONF_RECOVERY_NETWORK, DOMAIN, SUPPORTED_LOCK_MODELS,
+    CONF_AUTO_RECOVERY, CONF_MAC, CONF_RECOVERY_NETWORK, CONF_TRANSPORT, DOMAIN, SUPPORTED_LOCK_MODELS, TRANSPORT_DLKLAP,
     lock_base_model,
 )
 from .dlklap_backend import DLKLAPLocalError
@@ -155,12 +155,60 @@ class LockAddressRecovery:
                 targets.append(target)
         return max(targets, key=lambda item: ipaddress.IPv4Network(item).prefixlen) if targets else None
 
-    def _occupied_hosts(self) -> set[str]:
+    def _swap_peer(self, other, host: str) -> bool:
+        """A reciprocal, identity-bound hint allows one signed move at a time."""
+        mac = normalize_mac(self.entry.data.get(CONF_MAC))
+        other_mac = normalize_mac(other.data.get(CONF_MAC))
+        runtime = getattr(other, "runtime_data", None)
+        return (
+            other.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
+            and stable_identity(other.unique_id) and other.unique_id != self.entry.unique_id
+            and mac is not None and other_mac is not None and mac != other_mac
+            and getattr(getattr(runtime, "device", None), "signatures_verified", False) is True
+            and self._recent_hint() == host
+            and recent_address_hint(self.hass, other) == self.entry.data.get("host")
+        )
+
+    def _occupied_hosts(self, device=None) -> set[str]:
+        allow_swap = getattr(device, "signatures_verified", False) is True
         return {
             str(other.data.get("host") or "")
             for other in self.hass.config_entries.async_entries(DOMAIN)
             if other.entry_id != self.entry.entry_id
+            and not (allow_swap and self._swap_peer(other, str(other.data.get("host") or "")))
         }
+
+    def _offer_scan_swap(self, device, candidates, network, expected_id, old_host):
+        """Only record reciprocal discovery evidence; signed verification follows."""
+        if getattr(device, "signatures_verified", False) is not True:
+            return
+        host = select_candidate(
+            candidates, network=network, expected_id=expected_id,
+            model=self.entry.data.get("model", ""), old_host=old_host,
+            occupied_hosts=set(), expected_mac=self.entry.data.get(CONF_MAC),
+        )
+        if not host:
+            return
+        peers = [
+            other for other in self.hass.config_entries.async_entries(DOMAIN)
+            if other.entry_id != self.entry.entry_id and other.data.get("host") == host
+        ]
+        if len(peers) != 1:
+            return
+        peer = peers[0]
+        if (peer.data.get(CONF_TRANSPORT) != TRANSPORT_DLKLAP
+                or not normalize_mac(peer.data.get(CONF_MAC))
+                or not normalize_mac(self.entry.data.get(CONF_MAC))
+                or normalize_mac(peer.data.get(CONF_MAC)) == normalize_mac(self.entry.data.get(CONF_MAC))
+                or getattr(getattr(getattr(peer, "runtime_data", None), "device", None), "signatures_verified", False) is not True):
+            return
+        if select_candidate(
+            candidates, network=network, expected_id=peer.unique_id,
+            model=peer.data.get("model", ""), old_host=host,
+            occupied_hosts=set(), expected_mac=peer.data.get(CONF_MAC),
+        ) == old_host:
+            note_address_hint(self.hass, self.entry, host)
+            note_address_hint(self.hass, peer, old_host)
 
     async def try_recover(self, device: Any) -> dict[str, Any] | None:
         hint = self._recent_hint()
@@ -199,9 +247,8 @@ class LockAddressRecovery:
                 if hint is not None:
                     # One hint attempt per cooldown; never scan or probe other
                     # candidates in the same recovery transaction.
-                    shared["hints"].pop(self.entry.entry_id, None)
                     host = hint
-                    if host == old_host or host in self._occupied_hosts():
+                    if host == old_host or host in self._occupied_hosts(device):
                         return None
                 else:
                     network = await self._network(old_host)
@@ -210,10 +257,11 @@ class LockAddressRecovery:
                         return None
                     async with asyncio.timeout(15):
                         candidates = await async_scan_local_devices(network, lock_only=True)
+                    self._offer_scan_swap(device, candidates, network, expected_id, old_host)
                     host = select_candidate(
                         candidates, network=network, expected_id=expected_id,
                         model=self.entry.data.get("model", ""), old_host=old_host,
-                        occupied_hosts=self._occupied_hosts(), expected_mac=self.entry.data.get(CONF_MAC),
+                        occupied_hosts=self._occupied_hosts(device), expected_mac=self.entry.data.get(CONF_MAC),
                     )
                     # A cloud-owner MAC is only a temporary discovery hint for
                     # the exact saved identity. Never register it as signed LAN proof.
@@ -235,17 +283,18 @@ class LockAddressRecovery:
                                 host = select_candidate(
                                     candidates, network=network, expected_id=expected_id,
                                     model=self.entry.data.get("model", ""), old_host=old_host,
-                                    occupied_hosts=self._occupied_hosts(), expected_mac=mac,
+                                    occupied_hosts=self._occupied_hosts(device), expected_mac=mac,
                                 )
                     if host is None:
                         return None
+                    note_address_hint(self.hass, self.entry, host)
 
                 def can_commit() -> bool:
                     return (
                         self.entry.unique_id == expected_id
                         and self.entry.data.get("host") == old_host
                         and (hint is not None or self.entry.options.get(CONF_AUTO_RECOVERY, True) is True)
-                        and host not in self._occupied_hosts()
+                        and host not in self._occupied_hosts(device)
                         and any(
                             other is self.entry
                             for other in self.hass.config_entries.async_entries(DOMAIN)
@@ -261,7 +310,11 @@ class LockAddressRecovery:
                     if not changed:
                         raise RuntimeError("Lock recovery could not update the address")
 
-                renewal = {"renew": True} if getattr(device, "supports_relocation_renewal", False) is True else {}
+                occupied = any(
+                    other.entry_id != self.entry.entry_id and other.data.get("host") == host
+                    for other in self.hass.config_entries.async_entries(DOMAIN)
+                )
+                renewal = {"renew": True} if not occupied and getattr(device, "supports_relocation_renewal", False) is True else {}
                 result = await device.async_relocate(
                     host, expected_id=expected_id,
                     can_commit=can_commit, commit_host=commit_host, **renewal,

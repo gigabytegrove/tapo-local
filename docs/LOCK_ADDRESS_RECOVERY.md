@@ -33,3 +33,8 @@ If no verified address is found, the original configuration entry and address re
 For diagnostic testing, enable debug logging for Tapo Local, reproduce the failure, and review the discovery/recovery messages. Share only the outcome and sanitized firmware/model details: never share account credentials, cookies, keys, session exports, complete device IDs or unredacted network captures.
 
 To disable automatic network scans, turn the option off. Matching DHCP hints can still be verified without scanning. To revert the software, redownload the previous nightly from HACS and restart. Keep existing entries intact; check compatibility with the older release; keep existing working entries and private sessions.
+
+
+## 0.9.0 reciprocal moves and missing sessions
+
+A reciprocal DHCP hint (or a bounded scan that identifies both moved locks) can permit a signed saved-session relocation to an occupied lock address. Both locks must have distinct known MACs and signed sessions; a competing non-lock or ambiguous entry blocks recovery. No owner renewal is attempted at an occupied address. If the second relocation cannot be verified it stays unavailable rather than adopting the other lock. Missing sessions can be renewed at one uniquely matched unoccupied candidate with saved exact owner identity, then saved only after signed local verification. Owner lookup is bounded and only supplies a MAC hint; it never replaces device verification.

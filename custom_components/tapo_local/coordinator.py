@@ -21,10 +21,12 @@ from .const import (
     DEFAULT_LOCK_HISTORY_INTERVAL,
     CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_TRANSPORT,
+    CONF_ENCRYPTION_TYPE,
     DOMAIN,
     DEFAULT_LOCK_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
     TRANSPORT_DLKLAP,
+    TRANSPORT_SMART,
     TRANSPORT_XOR,
 )
 from .dlklap_backend import DLKLAPConnectionError, DLKLAPSessionError
@@ -129,7 +131,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if (
             self._last_good_data is None
-            or self.entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) != TRANSPORT_XOR
+            or self.entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) not in (TRANSPORT_XOR, TRANSPORT_SMART)
         ):
             return
         self._consecutive_connection_failures += 1
@@ -142,10 +144,13 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         check = await async_check_transport(
             self.entry.data[CONF_HOST], entry_mac(self.entry)
         )
-        if check.status == DISCOVERY_SUPPORTED:
+        if check.status == DISCOVERY_SUPPORTED and check.connection and (
+            self.entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) == TRANSPORT_XOR
+            or (check.connection["encryption_type"] == "TPAP" and self.entry.data.get(CONF_ENCRYPTION_TYPE) != "TPAP")
+        ):
             _LOGGER.warning(
                 "%s stopped answering its legacy local interface but offers "
-                "KLAP; reloading the entry to update its connection",
+                "a new authenticated protocol; reloading the entry to update its connection",
                 device_label(self.entry),
             )
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)

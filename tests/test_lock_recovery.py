@@ -85,7 +85,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             session_saver=self.saver, session_refresher=self.refresher,
         )
 
-    def post(self, device, body, seq, *, identity="stable-lock-id", signed=True):
+    def post(self, device, body, seq, *, identity="stable-lock-id", signed=True, model_reported=True):
         # Produce an authenticated encrypted fixture with the actual session
         # primitives; no live socket or cloud connection is involved.
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -105,6 +105,8 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
             result = {"battery": 80}
         else:
             result = {"device_id": identity, "model": device.model, "battery": 80}
+        if not model_reported:
+            result.pop("model", None)
         payload = json.dumps({"result": {"responses": [{"error_code": 0, "result": result}]}}).encode()
         enc = Cipher(algorithms.AES(session.lsk), modes.CBC(iv)).encryptor()
         ciphertext = enc.update(backend._pad(payload)) + enc.finalize()
@@ -146,6 +148,16 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(device.export_session()["seq"], 1234)
                 self.saver.assert_not_awaited()
                 self.refresher.assert_not_awaited()
+
+    async def test_relocation_requires_reported_model_not_configured_fallback(self):
+        device = self.make_device()
+        with patch.object(backend.DLKLAPLocalDevice, "_post_sync", autospec=True,
+                          side_effect=lambda dev, body, seq: self.post(dev, body, seq, model_reported=False)):
+            self.assertIsNone(await device.async_relocate(
+                "172.20.0.99", expected_id="stable-lock-id", can_commit=lambda: True,
+                commit_host=lambda: self.fail("must not adopt a model-less candidate"),
+            ))
+        self.saver.assert_not_awaited()
 
     async def test_expired_session_and_read_only_model(self):
         device = self.make_device()
@@ -295,6 +307,46 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
             scanner.assert_not_awaited()
         self.assertEqual(self.entry.data["host"], "172.20.0.99")
         self.assertEqual(len(self.updates), 1)
+
+    async def test_reciprocal_swap_needs_signed_sessions_and_no_renewal(self):
+        self.entry.data.update(mac="aa:bb:cc:dd:ee:01", transport="dlklap")
+        other = types.SimpleNamespace(entry_id="entry-2", unique_id="other-lock",
+            data={"host": "172.20.0.99", "model": "DL100", "mac": "aa:bb:cc:dd:ee:02", "transport": "dlklap"},
+            runtime_data=types.SimpleNamespace(device=types.SimpleNamespace(signatures_verified=True)))
+        self.entries.append(other)
+        self.device.signatures_verified = True
+        self.device.supports_relocation_renewal = True
+        self.service.offer_hint(other.data["host"])
+        self.assertIn(other.data["host"], self.service._occupied_hosts(self.device))
+        recovery.note_address_hint(self.hass, other, self.entry.data["host"])
+        self.assertNotIn(other.data["host"], self.service._occupied_hosts(self.device))
+        self.device.signatures_verified = False
+        self.assertIn(other.data["host"], self.service._occupied_hosts(self.device))
+        self.device.signatures_verified = True
+        async def relocate(host, *, expected_id, can_commit, commit_host):
+            self.assertTrue(can_commit())
+            commit_host()
+            return {"sysinfo": {"lock_status": 0}}
+        self.device.async_relocate.side_effect = relocate
+        self.assertIsNotNone(await self.service.try_recover(self.device))
+        self.assertNotIn("renew", self.device.async_relocate.await_args.kwargs)
+        self.assertEqual(self.entry.data["host"], "172.20.0.99")
+        self.assertEqual(recovery.recent_address_hint(self.hass, other), "172.20.0.100")
+
+    async def test_scan_detects_reciprocal_swap_only_with_two_exact_candidates(self):
+        self.entry.data.update(mac="aa:bb:cc:dd:ee:01", transport="dlklap")
+        other = types.SimpleNamespace(entry_id="entry-2", unique_id="other-lock",
+            data={"host": "172.20.0.99", "model": "DL100", "mac": "aa:bb:cc:dd:ee:02", "transport": "dlklap"},
+            runtime_data=types.SimpleNamespace(device=types.SimpleNamespace(signatures_verified=True)))
+        self.entries.append(other)
+        self.device.signatures_verified = True
+        packet = advertised()
+        self.service._offer_scan_swap(self.device, [packet], "172.20.0.0/24", self.entry.unique_id, self.device.host)
+        self.assertIsNone(self.service._recent_hint())
+        peer = advertised(host=self.device.host, identity=other.unique_id)
+        self.service._offer_scan_swap(self.device, [packet, peer], "172.20.0.0/24", self.entry.unique_id, self.device.host)
+        self.assertEqual(self.service._recent_hint(), "172.20.0.99")
+        self.assertEqual(recovery.recent_address_hint(self.hass, other), "172.20.0.100")
 
     async def test_hint_survives_reload(self):
         self.assertTrue(self.service.offer_hint("172.20.0.99"))

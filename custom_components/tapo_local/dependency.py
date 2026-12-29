@@ -19,7 +19,7 @@ KASA_DISTRIBUTION = "python-kasa"
 KASA_VERSION = "0.11.0.1"
 KASA_VERSION_MAX = "0.14.0"
 KASA_REQUIREMENT = f"python-kasa>={KASA_VERSION},<{KASA_VERSION_MAX}"
-REQUIRED_REQUIREMENTS = [KASA_REQUIREMENT]
+REQUIRED_REQUIREMENTS = [KASA_REQUIREMENT, "ecdsa==0.19.1", "passlib==1.7.4"]
 DEPENDENCY_ISSUE_ID = "python_kasa_dependency"
 
 
@@ -70,6 +70,8 @@ async def _async_verify_imports(hass: HomeAssistant) -> None:
     """Import runtime modules using Home Assistant's import executor."""
     await async_import_module(hass, "kasa")
     await async_import_module(hass, "cryptography")
+    await async_import_module(hass, "ecdsa")
+    await async_import_module(hass, "passlib")
 
 
 async def async_ensure_kasa(hass: HomeAssistant) -> None:

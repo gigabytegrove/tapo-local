@@ -41,6 +41,7 @@ class Lock:
     """A signing lock that can also reject its session."""
 
     rejecting = False
+    identity = {}
 
     def post(self, device, _body, _seq):
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -50,7 +51,7 @@ class Lock:
         current = device._session
         seq = current.seq.to_bytes(4, "big")
         payload = {"result": {"responses": [
-            {"error_code": 0, "result": {"lock_status": 0, "battery": 80}}
+            {"error_code": 0, "result": {"lock_status": 0, "battery": 80, **self.identity}}
         ]}}
         enc = Cipher(
             algorithms.AES(current.lsk), modes.CBC(current.ivb + seq)
@@ -243,3 +244,46 @@ async def test_lock_dhcp_hint_does_not_replace_address(hass, entry):
     assert result["reason"] == "lock_recovery_hint_saved"
     assert entry.data["host"] == "192.0.2.10"
     assert entry.runtime_data._address_recovery._recent_hint() == "192.168.20.99"
+
+
+async def test_missing_lock_session_recovers_at_verified_dhcp_address(hass, hass_storage, lock):
+    from custom_components.tapo_local.lock_recovery import note_address_hint
+    old_host, new_host = "192.168.20.10", "192.168.20.99"
+    lock.identity = {"device_id": "lock-device-id", "model": "DL100", "mac": "A0:B1:C2:D3:E4:F5"}
+    item = MockConfigEntry(
+        domain=DOMAIN, version=4, title="Relocated lock", unique_id="lock-device-id",
+        data={"host": old_host, "model": "DL100", "transport": "dlklap",
+              "device_type": "SMART.TAPOLOCK", "cloud_username": "owner@example.com",
+              "cloud_password": "test-password", "dl100_device_id": "lock-device-id"},
+    )
+    item.add_to_hass(hass)
+    assert note_address_hint(hass, item, new_host)
+    provisioned = {"session": session(10), "terminal_uuid": "fixture-terminal", "device_id": "lock-device-id"}
+    with patch.object(dlklap_auth, "establish_session", return_value=provisioned) as renew:
+        assert await hass.config_entries.async_setup(item.entry_id)
+        await hass.async_block_till_done()
+    assert renew.call_count == 1
+    assert renew.call_args.args[0] == new_host
+    assert item.data["host"] == new_host
+    assert item.unique_id == "lock-device-id"
+    assert saved(hass_storage, item)["terminal_uuid"] == "fixture-terminal"
+    assert saved(hass_storage, item)["response_signatures_verified"] is True
+
+
+async def test_owner_inventory_mac_is_registered_only_for_exact_signed_lock(hass, lock):
+    lock.identity = {"device_id": "lock-device-id", "model": "DL100"}
+    item = MockConfigEntry(
+        domain=DOMAIN, version=4, title="Owner MAC lock", unique_id="lock-device-id",
+        data={"host": "192.168.20.10", "model": "DL100", "transport": "dlklap",
+              "device_type": "SMART.TAPOLOCK", "session": session(),
+              "cloud_username": "owner@example.com", "cloud_password": "test-password",
+              "dl100_device_id": "lock-device-id"},
+    )
+    item.add_to_hass(hass)
+    records = [{"device_id": "another-lock", "model": "DL100", "mac": "aabbccddeeff"},
+               {"device_id": "lock-device-id", "model": "DL100", "mac": "a0b1c2d3e4f5"}]
+    with patch.object(dlklap_auth, "list_owned_dlklap_devices", return_value=records) as lookup:
+        assert await hass.config_entries.async_setup(item.entry_id)
+        await hass.async_block_till_done()
+        assert lookup.call_count == 1
+    assert item.data["mac"] == "a0:b1:c2:d3:e4:f5"

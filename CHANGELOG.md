@@ -16,9 +16,11 @@
 
 ### Fixed
 
-- Lock recovery now retains DHCP hints across entry reloads and accepts matching known MAC discovery hints when a device ID is absent. Scans default to enabled unless previously disabled, are scoped to a real adapter or configured private /24 or smaller and back off from five minutes to one hour. An authenticated exact owner lookup is available only after a relevant incomplete discovery result; the MAC is a temporary hint, not signed proof.
+- Lock recovery now retains DHCP hints across entry reloads and accepts matching known MAC discovery hints when a device ID is absent. Scans default to enabled unless previously disabled, are scoped to a real adapter or configured private /24 or smaller and back off from five minutes to one hour. An authenticated exact owner lookup is available after relevant incomplete discovery or a signed identity read; an owner MAC is a hint, not signed proof.
 - On a uniquely matched relocation candidate, explicit HTTP 403 may trigger owner-authorized session renewal when saved authorization is available. A signed read of the exact lock and model must succeed before the new session and address are adopted. Invalid signatures never authorize renewal.
-- Distinguish advertised TPAP authentication from other unsupported transports during discovery. TPAP itself is not yet implemented.
+- Add a native local TPAP account-password transport, with SPAKE2+ device confirmation, authenticated AES-CCM requests, bounded password derivation and no automatic replay of failed writes. Existing supported SMART devices can use native entities through the same python-kasa capability layer. TLS uses normal certificate validation or an explicitly supplied certificate fingerprint.
+- Existing SMART entries that move to TPAP can reauthorize in place; device identity, history and automations are preserved. TPAP owner authorization is kept in private storage rather than ordinary configuration entry data.
+- Reciprocal DHCP or exact discovery hints permit signed lock address swaps; an occupied address cannot trigger session renewal. Missing saved sessions can be recovered at a uniquely matched address using the saved owner account, only committing the address after signed verification. Exact authenticated owner MAC records can populate a missing registry MAC after a signed identity read.
 
 ### Upgrade notes
 
@@ -26,7 +28,7 @@ Existing entries, sessions, calibration, entity identities and the ten-second po
 
 ### Known limitations
 
-New native platforms, energy import and recovery changes need physical hardware qualification. Camera streaming requires a model that exposes RTSP and separate local credentials; hub-child video and proprietary camera events are not supported. Energy history requires actual daily statistics, an hourly-aligned device time zone and Home Assistant Recorder; hourly consumption is not reconstructed. The statistic is separate from live consumption; do not count both as the same energy source. Address swaps involving occupied configuration entries and missing-session relocation still require manual reconfiguration. TPAP transport remains unsupported pending a compatible upstream implementation.
+New native platforms, energy import and recovery changes need physical hardware qualification. Camera streaming requires a model that exposes RTSP and separate local credentials; hub-child video and proprietary camera events are not supported. Energy history requires actual daily statistics, an hourly-aligned device time zone and Home Assistant Recorder; hourly consumption is not reconstructed. The statistic is separate from live consumption; do not count both as the same energy source. TPAP requires an already provisioned account-password device (PAKE type 2); default setup passcodes and device-attestation-certificate modes are not implemented. A private TLS certificate needs an independently verified fingerprint. TPAP, reciprocal swaps and missing-session recovery require physical model/firmware qualification. Ambiguous or unsigned lock candidates still require manual repair.
 
 ## 0.8.8
 

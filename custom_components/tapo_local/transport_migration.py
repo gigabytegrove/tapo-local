@@ -11,6 +11,7 @@ changed solely after an authenticated KLAP session reports the same device.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import logging
 from typing import Any
 
@@ -134,6 +135,13 @@ def credential_store(hass: HomeAssistant, entry_id: str) -> Store[dict]:
     )
 
 
+def pending_tpap_store(hass: HomeAssistant, unique_id: str) -> Store[dict]:
+    """Keep setup authorization private even before an entry ID exists."""
+    key = sha256(unique_id.encode()).hexdigest()
+    return Store(hass, KASA_CREDENTIAL_STORE_VERSION, f"{DOMAIN}.tpap_pending.{key}",
+                 private=True, atomic_writes=True)
+
+
 async def async_load_credentials_hash(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> str | None:
@@ -237,7 +245,7 @@ async def async_recover_legacy_entry(hass: HomeAssistant, entry: ConfigEntry) ->
     Returns True when the entry was moved to KLAP and setup should continue, or
     False when the device is simply offline. Raises when a person must act.
     """
-    if entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) != TRANSPORT_XOR:
+    if entry.data.get(CONF_TRANSPORT, TRANSPORT_XOR) not in (TRANSPORT_XOR, TRANSPORT_SMART):
         return False
     if not entry.unique_id:
         return False
@@ -249,6 +257,10 @@ async def async_recover_legacy_entry(hass: HomeAssistant, entry: ConfigEntry) ->
     if check.status == STATUS_UNREACHABLE:
         clear_attempts(hass, entry)
         return False
+    if entry.data.get(CONF_TRANSPORT) == TRANSPORT_SMART and (
+        check.status != DISCOVERY_SUPPORTED or not check.connection
+    ):
+        return False
     if check.status == STATUS_WRONG_DEVICE:
         raise ConfigEntryNotReady(
             f"{label}: a different device now answers at {host}. "
@@ -259,6 +271,11 @@ async def async_recover_legacy_entry(hass: HomeAssistant, entry: ConfigEntry) ->
             f"{label} is reachable at {host}, but its legacy local interface "
             "(TCP 9999) is closed and it offers no other supported local protocol"
         )
+
+    if entry.data.get(CONF_TRANSPORT) == TRANSPORT_SMART:
+        if check.connection["encryption_type"] == "TPAP" and entry.data.get(CONF_ENCRYPTION_TYPE) != "TPAP":
+            raise ConfigEntryAuthFailed(f"{label} now requires local TPAP authorization; reauthenticate")
+        return False
 
     kasa_module = await async_import_module(hass, f"{__package__}.kasa_backend")
     for credentials_hash in await _async_reusable_hashes(

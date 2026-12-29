@@ -82,8 +82,13 @@ class DiscoveryClassificationTests(unittest.TestCase):
                     "supported",
                 )
 
-    def test_tpap_identified_without_claiming_transport_support(self):
-        self.assertEqual(self.result(family="SMART.TAPOPLUG", encryption="TPAP"), "unsupported_tpap")
+    def test_tpap_is_selected_only_for_supported_mode(self):
+        self.assertEqual(self.result(family="SMART.TAPOPLUG", encryption="TPAP"), "supported")
+        self.assertEqual(self.result(family="IOT.SMARTPLUGSWITCH", encryption="TPAP"), "unsupported_tpap")
+        packet = {"device_type": "SMART.TAPOPLUG", "tpap": {"tls": 0, "port": 80, "pake": [2], "dac": 0}}
+        self.assertEqual(discovery.classify_discovery(packet), "supported")
+        packet["tpap"]["dac"] = 1
+        self.assertEqual(discovery.classify_discovery(packet), "unsupported_tpap")
 
     def test_iot_family_never_uses_smart_aes(self):
         self.assertEqual(self.result(encryption="AES"), "unsupported_transport")

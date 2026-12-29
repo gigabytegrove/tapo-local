@@ -41,10 +41,38 @@ def smart_connection_from_discovery(
         return None
 
     scheme = discovery.get("mgt_encrypt_schm")
+    tpap = discovery.get("tpap")
+    # TPAP can be announced alongside legacy transport metadata. Do not
+    # downgrade such a device to KLAP/AES.
+    if isinstance(tpap, dict):
+        port = tpap.get("port")
+        tls = tpap.get("tls", 0)
+        if (not family.startswith("SMART.")
+                or type(port) is not int or not 1 <= port <= 65535
+                or type(tls) is not int or tls not in (0, 1, 2)
+                or tpap.get("dac", 0) != 0 or not isinstance(tpap.get("pake"), list) or 2 not in tpap["pake"] or 0 in tpap["pake"]):
+            return None
+        if family in {"SMART.IPCAMERA", "SMART.TAPODOORBELL"} and tls == 0:
+            return None
+        return {"device_family": family, "encryption_type": "TPAP",
+                "login_version": None, "https": tls != 0, "http_port": port}
     if not isinstance(scheme, dict):
         return None
 
     encryption = str(scheme.get("encrypt_type") or "").upper()
+    if encryption == "TPAP":
+        if (not family.startswith("SMART.")
+                or type(scheme.get("is_support_https", False)) is not bool):
+            return None
+        https = scheme.get("is_support_https", False)
+        if family in {"SMART.IPCAMERA", "SMART.TAPODOORBELL"} and not https:
+            return None
+        port = scheme.get("http_port", 443 if https else 80)
+        if type(port) is not int or not 1 <= port <= 65535:
+            return None
+        # The transport confirms the exact settings using credential-free HTTP discovery.
+        return {"device_family": family, "encryption_type": "TPAP",
+                "login_version": None, "https": https, "http_port": port}
     if encryption not in {"AES", "KLAP"}:
         return None
     # IOT-family firmware speaks either legacy XOR or KLAP, never SMART AES.
@@ -98,11 +126,12 @@ def classify_discovery(discovery: dict[str, Any]) -> str:
     if str(discovery.get("device_type") or "") not in SUPPORTED_SMART_FAMILIES:
         return "unsupported_device"
     scheme = discovery.get("mgt_encrypt_schm")
-    if isinstance(scheme, dict) and str(scheme.get("encrypt_type") or "").upper() == "TPAP":
+    if smart_connection_from_discovery(discovery) is not None:
+        return DISCOVERY_SUPPORTED
+    if ("tpap" in discovery or isinstance(scheme, dict)
+            and str(scheme.get("encrypt_type") or "").upper() == "TPAP"):
         return "unsupported_tpap"
-    if smart_connection_from_discovery(discovery) is None:
-        return "unsupported_transport"
-    return DISCOVERY_SUPPORTED
+    return "unsupported_transport"
 
 
 def _build_tdp_packet() -> bytes:
@@ -183,4 +212,34 @@ def _tdp_probe_sync(host: str) -> dict[str, Any] | None:
 
 async def async_targeted_tdp_discovery(host: str) -> dict[str, Any] | None:
     """Query only the supplied host. No cloud or broadcast discovery."""
-    return await asyncio.to_thread(_tdp_probe_sync, host)
+    reply = await asyncio.to_thread(_tdp_probe_sync, host)
+    # Some firmware advertises a legacy encryption scheme over UDP while
+    # its credential-free HTTP discovery reports TPAP. Check only the
+    # requested device; never send account credentials here.
+    if reply and ("tpap" in reply or not str(reply.get("device_type", "")).startswith("SMART.")
+                  or reply.get("device_type") == "SMART.TAPOLOCK"):
+        return reply
+    import aiohttp
+    from yarl import URL
+    try:
+        url = URL.build(scheme="http", host=host, port=80)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3), trust_env=False) as session:
+            async with session.post(url, json={"method": "login", "params": {"sub_method": "discover"}},
+                                    allow_redirects=False) as response:
+                if response.status != 200:
+                    return reply
+                raw = await response.content.read(16385)
+                if len(raw) > 16384 or not response.content.at_eof():
+                    return reply
+                body = json.loads(raw)
+                result = body.get("result")
+                if body.get("error_code") != 0 or not isinstance(result, dict) or not isinstance(result.get("tpap"), dict):
+                    return reply
+                merged = dict(reply or {})
+                for field in ("device_type", "device_model", "device_id", "mac"):
+                    if field not in merged and isinstance(result.get(field), str):
+                        merged[field] = result[field]
+                merged["tpap"] = result["tpap"]
+                return merged
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError, TypeError, AttributeError):
+        return reply

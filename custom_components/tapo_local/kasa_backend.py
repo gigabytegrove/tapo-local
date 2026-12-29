@@ -225,6 +225,7 @@ class KasaLocalDevice:
         username: str | None = None,
         password: str | None = None,
         credentials_hash: str | None = None,
+        tpap_fingerprint: str | None = None,
     ) -> None:
         self.host = host
         self.timeout = timeout
@@ -236,6 +237,7 @@ class KasaLocalDevice:
         self.username = username
         self.password = password
         self.credentials_hash = credentials_hash
+        self.tpap_fingerprint = tpap_fingerprint
         self._device: KasaDevice | None = None
         self._operation_lock = asyncio.Lock()
         self.close_connection_after_poll = False
@@ -245,7 +247,7 @@ class KasaLocalDevice:
             self.host,
             self.timeout,
             device_family=self.device_family,
-            encryption_type=self.encryption_type,
+            encryption_type="AES" if self.encryption_type == "TPAP" else self.encryption_type,
             login_version=self.login_version,
             https=self.https,
             http_port=self.http_port,
@@ -362,7 +364,33 @@ class KasaLocalDevice:
             return self._device
 
         try:
-            self._device = await Device.connect(config=self._config())
+            if self.encryption_type == "TPAP":
+                # Create an instance-specific protocol/transport. No monkey
+                # patch, dependency replacement or fallback to AES.
+                from kasa.smart import SmartDevice
+                from .tpap_transport import TpapCameraProtocol, TpapProtocol, TpapTransport
+                if not self.device_family.startswith("SMART."):
+                    raise KasaException("Unsupported TPAP device family")
+                config = self._config()
+                config.port_override = self.http_port or (443 if self.https else 80)
+                camera = self.https and self.device_family in {
+                    "SMART.IPCAMERA", "SMART.TAPODOORBELL", "SMART.TAPOHUB"
+                }
+                transport = TpapTransport(config=config, camera=camera, fingerprint=self.tpap_fingerprint)
+                if camera:
+                    from kasa.smartcam import SmartCamDevice
+                    candidate = SmartCamDevice(config.host, protocol=TpapCameraProtocol(transport=transport))
+                else:
+                    candidate = SmartDevice(config.host, protocol=TpapProtocol(transport=transport))
+                protocol = candidate.protocol
+                try:
+                    await candidate.update()
+                except BaseException:
+                    await protocol.close()
+                    raise
+                self._device = candidate
+            else:
+                self._device = await Device.connect(config=self._config())
         except AuthenticationError as exc:
             raise TPLinkLocalAuthenticationError(str(exc)) from exc
         except (KasaException, OSError) as exc:

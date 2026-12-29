@@ -547,8 +547,10 @@ class DLKLAPLocalDevice:
                         flattened: dict[str, Any] = {}
                         self._merge_result(flattened, details)
                         records.extend((details, flattened))
-                        if flattened.get("model") and lock_base_model(flattened["model"]) != lock_base_model(self.model):
-                            return None
+                        if flattened.get("model"):
+                            if lock_base_model(flattened["model"]) != lock_base_model(self.model):
+                                return None
+                            info.setdefault("model", flattened["model"])
                         if not runtime_identity_matches(records, expected_id, self.expected_mac, require_evidence=True):
                             return None
                         for key in ("device_id", "deviceId"):
@@ -650,9 +652,10 @@ class DLKLAPLocalDevice:
             if method == "getLockStatus":
                 self._merge_result(status_info, result)
 
-        sysinfo.setdefault("model", self.model)
+        if not self._require_response_signature:
+            sysinfo.setdefault("model", self.model)
         # Never enable writes from a response on an experimental entry.
-        if lock_base_model(sysinfo["model"]) not in VERIFIED_LOCK_MODELS:
+        if lock_base_model(sysinfo.get("model", self.model)) not in VERIFIED_LOCK_MODELS:
             self._read_only = True
         if self.read_only:
             sysinfo.pop("lock_status", None)

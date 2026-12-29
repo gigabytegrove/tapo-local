@@ -75,6 +75,7 @@ from .transport_migration import (
     STATUS_UNREACHABLE,
     async_check_transport,
     async_load_credentials_hash,
+    pending_tpap_store,
     async_prepare_smart_data,
     device_label,
     entry_mac,
@@ -112,6 +113,7 @@ SMART_CREDENTIALS_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_USERNAME): cv.string,
         vol.Required(CONF_PASSWORD): cv.string,
+        vol.Optional("tpap_fingerprint", default=""): cv.string,
     }
 )
 DL100_RETRY_SCHEMA = vol.Schema({})
@@ -297,9 +299,16 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if configured is not None:
                 # A legacy entry that cannot connect may only need its
                 # transport updated, so re-adding it repairs it in place.
-                if self._legacy_entry_is_offline(configured):
+                if (self._legacy_entry_is_offline(configured) or (
+                    configured.data.get(CONF_TRANSPORT) == TRANSPORT_SMART
+                    and (configured.state is not config_entries.ConfigEntryState.LOADED
+                         or not configured.runtime_data.last_update_success)
+                )):
                     check = await async_check_transport(host, entry_mac(configured))
-                    if check.status == DISCOVERY_SUPPORTED:
+                    if check.status == DISCOVERY_SUPPORTED and (
+                        configured.data.get(CONF_TRANSPORT) != TRANSPORT_SMART
+                        or (check.connection and check.connection["encryption_type"] == "TPAP")
+                    ):
                         return await self._async_start_transport_update(
                             configured, host
                         )
@@ -598,6 +607,13 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             TPLinkLocalBackendError = kasa_module.TPLinkLocalBackendError
 
             pending = self._pending_smart
+            if pending["encryption_type"] == "TPAP":
+                from .tpap_transport import normalize_fingerprint
+                try:
+                    normalize_fingerprint(user_input.get("tpap_fingerprint"))
+                except ValueError:
+                    return self.async_show_form(step_id="smart_credentials", data_schema=SMART_CREDENTIALS_SCHEMA,
+                                                errors={"tpap_fingerprint": "invalid_tpap_fingerprint"})
             backend = KasaLocalDevice(
                 pending["host"],
                 device_family=pending["device_family"],
@@ -607,6 +623,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 http_port=pending.get("http_port"),
                 username=user_input[CONF_USERNAME],
                 password=user_input[CONF_PASSWORD],
+                **({"tpap_fingerprint": user_input.get("tpap_fingerprint")} if pending["encryption_type"] == "TPAP" else {}),
             )
 
             try:
@@ -674,6 +691,10 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_HTTPS: bool(pending.get("https", False)),
                         CONF_CREDENTIALS_HASH: str(credentials_hash),
                     }
+                    if pending["encryption_type"] == "TPAP":
+                        await pending_tpap_store(self.hass, unique_id).async_save(
+                            {CONF_CREDENTIALS_HASH: data.pop(CONF_CREDENTIALS_HASH)}
+                        )
                     if pending.get("login_version") is not None:
                         data[CONF_LOGIN_VERSION] = pending["login_version"]
                     if pending.get("http_port") is not None:
@@ -762,6 +783,12 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if connection is None:
                     errors["base"] = check.status
 
+            if not errors and connection["encryption_type"] == "TPAP":
+                from .tpap_transport import normalize_fingerprint
+                try:
+                    normalize_fingerprint(user_input.get("tpap_fingerprint"))
+                except ValueError:
+                    errors["tpap_fingerprint"] = "invalid_tpap_fingerprint"
             if not errors:
                 kasa_module = await async_import_module(
                     self.hass, f"{__package__}.kasa_backend"
@@ -771,6 +798,7 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     **connection,
                     username=str(user_input[CONF_USERNAME]).strip(),
                     password=user_input[CONF_PASSWORD],
+                    **({"tpap_fingerprint": user_input.get("tpap_fingerprint")} if connection["encryption_type"] == "TPAP" else {}),
                 )
                 try:
                     info = await backend.async_probe()
@@ -1726,15 +1754,19 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             errors["base"] = "invalid_auth"
                         except TPLinkLocalBackendError:
                             errors["base"] = "cannot_connect"
-                            if entry.data.get(CONF_TRANSPORT) != TRANSPORT_SMART:
+                            if entry.data.get(CONF_TRANSPORT) != TRANSPORT_DLKLAP:
                                 check = await async_check_transport(
                                     host, entry_mac(entry)
                                 )
-                                if check.status == DISCOVERY_SUPPORTED:
+                                if check.status == DISCOVERY_SUPPORTED and (
+                                    entry.data.get(CONF_TRANSPORT) != TRANSPORT_SMART
+                                    or (check.connection and check.connection["encryption_type"] != entry.data.get(CONF_ENCRYPTION_TYPE))
+                                ):
                                     return await self._async_start_transport_update(
                                         entry, host
                                     )
-                                errors["base"] = check.status
+                                if check.status != DISCOVERY_SUPPORTED:
+                                    errors["base"] = check.status
                         except Exception:
                             _LOGGER.exception(
                                 "Unexpected device address verification error for %s",

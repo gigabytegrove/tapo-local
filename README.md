@@ -218,3 +218,5 @@ If Tapo Local is useful to you, [support Gigabyte Grove on PayPal](https://paypa
 After completing calibration, the normal Home Assistant lock entity is available without a separate experimental-control switch. Existing calibration and saved sessions are retained on upgrade. Local read-side session renewal and optional address recovery use the existing DLKLAP backend. Corrected beta.3 DL110 core operation has community hardware confirmation; report remaining compatibility and recovery results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 See [the qualification guide](docs/DL110_EXPERIMENTAL.md).
+
+For TPAP-enabled firmware on the 0.9.0 development branch, see [TPAP local authentication](docs/TPAP.md).

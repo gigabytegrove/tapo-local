@@ -43,6 +43,7 @@ def make_flow():
         "CONF_DISCOVERED_HOST": DISCOVERED_HOST,
         "CONF_TRANSPORT": "transport",
         "TRANSPORT_XOR": "xor",
+        "TRANSPORT_SMART": "smart",
         "config_entries": types.SimpleNamespace(
             ConfigEntry=object,
             ConfigEntryState=types.SimpleNamespace(LOADED="loaded"),

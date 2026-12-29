@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from types import SimpleNamespace
 from functools import partial
 
 from homeassistant.config_entries import ConfigEntry
@@ -38,7 +40,8 @@ from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id, signed_state_mac, 
 from .errors import TPLinkLocalAuthError
 from .lock_calibration import experimental_control_allowed
 from .lock_session_store import LockSessionStore, lock_store
-from .lock_recovery import recent_address_hint
+from .lock_recovery import LockAddressRecovery, OWNER_LOOKUP_COOLDOWN, recent_address_hint, recovery_state
+from time import monotonic
 from .transport_migration import (
     async_recover_legacy_entry,
     clear_attempts,
@@ -46,6 +49,7 @@ from .transport_migration import (
     device_label,
     entry_mac,
     format_mac,
+    pending_tpap_store,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,7 +168,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             session_store.async_note_progress(state)
 
         async def _refresh_dl100_session() -> dict:
-            if recent_address_hint(hass, entry):
+            nonlocal terminal_uuid, device_id
+            if recent_address_hint(hass, entry) or any(
+                other.entry_id != entry.entry_id and other.data.get(CONF_HOST) == entry.data[CONF_HOST]
+                for other in hass.config_entries.async_entries(DOMAIN)
+            ):
                 # A verified MAC's DHCP hint may identify the moved lock.
                 # Do not renew at its possibly now-reassigned old address.
                 raise dlklap_module.DLKLAPSessionError("Lock address verification is pending")
@@ -201,26 +209,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         "Experimental session renewal identity mismatch"
                     )
 
+            terminal_uuid = provisioned["terminal_uuid"]
+            device_id = provisioned["device_id"]
             private_data[CONF_SESSION] = provisioned["session"]
             private_data[CONF_TERMINAL_UUID] = provisioned["terminal_uuid"]
             private_data[CONF_DL100_DEVICE_ID] = provisioned["device_id"]
             await session_store.async_save_now()
             return provisioned["session"]
 
+        candidate_terminal = None
+
         async def _renew_at_candidate(host: str) -> dict:
+            nonlocal candidate_terminal
             # An exact saved owner identity is required; never guess a lock ID
             # or persist newly provisioned keys before signed candidate proof.
-            if not username or not password or not terminal_uuid or not stable_id(device_id) or stable_id(device_id) != stable_id(entry.unique_id):
+            if not username or not password or not stable_id(device_id) or stable_id(device_id) != stable_id(entry.unique_id):
                 raise dlklap_module.DLKLAPSessionError("Lock recovery owner identity is unavailable")
             try:
                 provisioned = await hass.async_add_executor_job(partial(
                     establish_session, host, str(username), str(password),
-                    terminal_uuid=str(terminal_uuid), device_id=str(device_id),
+                    terminal_uuid=str(terminal_uuid) if terminal_uuid else None, device_id=str(device_id),
                 ))
             except auth_module.DLKLAPProvisioningError as exc:
                 raise dlklap_module.DLKLAPSessionError("Lock recovery owner renewal failed") from exc
             if stable_id(provisioned.get("device_id")) != stable_id(device_id):
                 raise dlklap_module.DLKLAPSessionError("Lock recovery owner identity mismatch")
+            candidate_terminal = provisioned["terminal_uuid"]
             return provisioned["session"]
 
         async def _owner_mac_lookup() -> str | None:
@@ -230,7 +244,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 records = await hass.async_add_executor_job(
                     auth_module.list_owned_dlklap_devices, str(username), str(password)
                 )
-            except auth_module.DLKLAPProvisioningError:
+            except (auth_module.DLKLAPProvisioningError, OSError, TimeoutError):
                 return None
             record = match_owner_lock(records, model=entry.data.get("model", ""),
                                       local_id=entry.unique_id, local_mac=None)
@@ -240,6 +254,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             previous = dict(private_data)
             private_data[CONF_SESSION] = state
             private_data[CONF_SIGNATURES_VERIFIED] = True
+            if candidate_terminal:
+                private_data[CONF_TERMINAL_UUID] = candidate_terminal
             try:
                 await session_store.async_save_now()
             except Exception:
@@ -248,7 +264,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise
 
         if not isinstance(session_state, dict):
-            if username and password:
+            if username and password and stable_id(device_id) and stable_id(device_id) == stable_id(entry.unique_id):
+                # No live session exists. Only provision at one identity-matched
+                # address and commit after a signed read with the new keys.
+                recovery = LockAddressRecovery(hass, entry)
+                recovery.owner_mac_lookup = _owner_mac_lookup
+
+                async def relocate_missing(host, *, expected_id, can_commit, commit_host):
+                    if not can_commit():
+                        return None
+                    provisional_session = await _renew_at_candidate(host)
+                    provisional = DLKLAPLocalDevice(
+                        entry.data[CONF_HOST], session_state=provisional_session,
+                        model=entry.data.get("model"), signatures_verified=True,
+                        relocation_saver=_checkpoint_relocation,
+                    )
+                    if is_experimental_lock_model(entry.data.get("model")):
+                        provisional.configure_experimental_identity(
+                            expected_id=expected_id, expected_mac=private_data.get(CONF_LOCK_IDENTITY_MAC),
+                            control_gate=lambda: False,
+                        )
+                    return await provisional.async_relocate(
+                        host, expected_id=expected_id, can_commit=can_commit, commit_host=commit_host,
+                    )
+
+                recovered = await recovery.try_recover(SimpleNamespace(
+                    host=entry.data[CONF_HOST], async_relocate=relocate_missing,
+                ))
+                if recovered is not None:
+                    session_state = private_data[CONF_SESSION]
+                    terminal_uuid = private_data.get(CONF_TERMINAL_UUID)
+                    # Verification was a state read; honor the normal poll floor
+                    # before the first refresh of the newly loaded coordinator.
+                    await asyncio.sleep(10)
+            if not isinstance(session_state, dict) and username and password:
                 try:
                     session_state = await _refresh_dl100_session()
                 except TPLinkLocalAuthError as exc:
@@ -259,7 +308,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     raise ConfigEntryNotReady(
                         "DLKLAP automatic session provisioning failed; reauthorize the lock"
                     ) from exc
-            else:
+            elif not isinstance(session_state, dict):
                 raise ConfigEntryAuthFailed(
                     "DLKLAP session and owner credentials are missing"
                 )
@@ -271,7 +320,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 session_saver=_save_private_session,
                 session_refresher=_refresh_dl100_session if username and password else None,
                 relocation_refresher=_renew_at_candidate if (
-                    username and password and terminal_uuid and stable_id(device_id)
+                    username and password and stable_id(device_id)
                     and stable_id(device_id) == stable_id(entry.unique_id)
                 ) else None,
                 relocation_saver=_checkpoint_relocation,
@@ -317,6 +366,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if credentials_hash is None:
                 credentials_hash = entry.data.get(CONF_CREDENTIALS_HASH)
 
+            if not credentials_hash and entry.data.get(CONF_ENCRYPTION_TYPE) == "TPAP" and entry.unique_id:
+                pending = await pending_tpap_store(hass, entry.unique_id).async_load()
+                if isinstance(pending, dict):
+                    credentials_hash = pending.get(CONF_CREDENTIALS_HASH)
+            if not credentials_hash and entry.data.get(CONF_ENCRYPTION_TYPE) == "TPAP":
+                raise ConfigEntryAuthFailed("Local TPAP authorization is missing; reauthenticate")
             if not credentials_hash:
                 raise ConfigEntryNotReady(
                     "Local device credential hash is missing; re-add the device"
@@ -374,6 +429,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await credential_store.async_save(
             {CONF_CREDENTIALS_HASH: str(credentials_hash)}
         )
+        if entry.data.get(CONF_ENCRYPTION_TYPE) == "TPAP" and entry.unique_id:
+            await pending_tpap_store(hass, entry.unique_id).async_remove()
         if CONF_CREDENTIALS_HASH in entry.data:
             new_data = dict(entry.data)
             new_data.pop(CONF_CREDENTIALS_HASH, None)
@@ -387,7 +444,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             expected_model=entry.data.get("model", ""),
             signatures_verified=device.signatures_verified and coordinator.lock_status_is_fresh,
         ))
-        if registered_mac and not entry_mac(entry):
+        if (not registered_mac and not entry_mac(entry) and device.signatures_verified
+                and coordinator.lock_status_is_fresh
+                and stable_id(coordinator.sysinfo.get("device_id") or coordinator.sysinfo.get("deviceId")) == stable_id(entry.unique_id)
+                and stable_id(entry.unique_id)):
+            # The signed session is established, but some firmware omits MAC.
+            # An exact authenticated owner inventory record can supply the
+            # registry/DHCP hint, never replace signed relocation proof.
+            attempts = recovery_state(hass)["owner_lookup"]
+            now = monotonic()
+            if entry.entry_id not in attempts or now - attempts[entry.entry_id] >= OWNER_LOOKUP_COOLDOWN:
+                attempts[entry.entry_id] = now
+                registered_mac = format_mac(await _owner_mac_lookup())
+        if registered_mac and not entry_mac(entry) and not any(
+            other.entry_id != entry.entry_id and entry_mac(other) == registered_mac
+            for other in hass.config_entries.async_entries(DOMAIN)
+        ):
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_MAC: registered_mac}
             )
@@ -442,6 +514,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete saved account credentials and sessions with their device."""
     await lock_store(hass, entry.entry_id).async_remove()
     await kasa_credential_store(hass, entry.entry_id).async_remove()
+    if entry.data.get(CONF_ENCRYPTION_TYPE) == "TPAP" and entry.unique_id:
+        await pending_tpap_store(hass, entry.unique_id).async_remove()
     from .camera_credentials import camera_store
     await camera_store(hass, entry.entry_id).async_remove()
     from .energy_history import history_store
