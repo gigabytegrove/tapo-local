@@ -134,6 +134,45 @@ class ResponseAuthenticationTests(unittest.IsolatedAsyncioTestCase):
             "192.0.2.100", session_state=_state(), model="DL100", **kwargs
         )
 
+    async def test_dl105_extended_history_comparison_signed_envelope(self) -> None:
+        refresher = AsyncMock()
+        saver = AsyncMock()
+        device = backend.DLKLAPLocalDevice(
+            "192.0.2.100", session_state=_state(), model="DL105(US)",
+            session_refresher=refresher, session_saver=saver,
+        )
+        requests = []
+
+        def post(body, seq):
+            requests.append(device._session.decrypt(body))
+            return _reply(device, {"record_list": []})
+
+        device._post_sync = post
+        self.assertEqual(await device.async_probe_extended_access(), {"record_list": []})
+        self.assertEqual(requests, [{"method": "multipleRequest", "params": {"requests": [
+            {"method": "getDoorlockRecords", "params": {
+                "fetch_type": 15, "user_limit": 0, "sa_user_id": "local_1"}}
+        ]}}])
+        self.assertTrue(device.signatures_verified)
+        saver.assert_awaited_once()
+        refresher.assert_not_awaited()
+
+    async def test_dl105_extended_history_rejects_unsigned_and_never_renews(self) -> None:
+        refresher = AsyncMock()
+        saver = AsyncMock()
+        device = backend.DLKLAPLocalDevice(
+            "192.0.2.100", session_state=_state(), model="DL105(US)",
+            session_refresher=refresher, session_saver=saver,
+        )
+        device._post_sync = lambda *_: _reply(device, {"record_list": []}, signed=False)
+        with self.assertRaises(backend.DLKLAPSessionError):
+            await device.async_probe_extended_access()
+        device._post_sync = lambda *_: (403, b"")
+        with self.assertRaises(backend.DLKLAPSessionError):
+            await device.async_probe_extended_access()
+        saver.assert_not_awaited()
+        refresher.assert_not_awaited()
+
     async def test_altered_reply_is_refused_after_one_valid_signature(self) -> None:
         device = self.device()
         device._post_sync = lambda *_: _reply(device, {"lock_status": 0})

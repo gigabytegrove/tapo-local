@@ -1,6 +1,6 @@
 # Lock access-record qualification — 0.8.7-beta
 
-Install only a published release or the reviewed candidate from the dev branch. Keep the existing working integration entry, calibration and session. No new switch or re-pairing is required.
+Install only a published release or the approved 0.8.7 candidate from the beta/0.8.7 branch. Keep the existing working integration entry, calibration and session. No new switch or re-pairing is required.
 
 ## Research evidence
 - Issue [#8](https://github.com/gigabytegrove/tapo-local/issues/8) confirms DL110 status and identity reads and corrected beta.3 physical operation. Its reported last_onoff_time is not proof of an unlock method or access record.
@@ -13,6 +13,20 @@ DL100, DL105, DL110, DL130 and DLW10 are eligible for automatic access polling; 
 
 ## Hardware qualification
 Using a door open with physical access, confirm normal control and battery first. Test the available access methods on the model: PIN, manual operation and app control on DL100; on fingerprint-equipped models, also test already-enrolled fingerprints. Test palm-vein access on models with that capability. Compare each method, reported user, timestamp, and recent history with the Tapo app. Try a normal failed access only within the manufacturer's wrong-try limits; do not intentionally lock yourself out. Confirm that restarting HA does not replay old history, and verify that a new access event appears after polling. Check that basic operation remains unchanged if history is rejected. Report model, hardware and firmware version and sanitized HA integration diagnostics to issue #31. Never post names, PINs, fingerprint data, raw response payloads, IDs, session files, or keys.
+
+## DL105 doorbell press qualification (issue #31)
+
+The DL105 has a physical ring button; its local record encoding has not yet been captured. The approved 0.8.7-beta uses `getDoorlockRecords` with `fetch_type: 7`, and the verified record task codes are 0 (lock), 1 (unlock) and 2 (alarm). The candidate accepts explicitly named doorbell press/ring events in signed history, exposes `doorbell_ring` on the existing Access event entity, retains matching records in Recent access records, and provides a timestamp sensor named Last doorbell ring. It does not interpret task code 3, or any other unknown numeric code, as a ring. A ring is not an unlock, a failed access attempt or an alarm. Last doorbell ring stays unavailable until a genuine matching record is received.
+
+To determine whether the current native request filters out a separate doorbell record category, the candidate includes a **read-only diagnostic comparison** using the same signed local method with `fetch_type: 15`. That is a proposed wider mask, not a confirmed vendor API contract. Normal polling remains on 7. No new request runs on a timer, and the comparison cannot renew the session or change normal history, bolt control or device configuration.
+
+1. Install the reviewed candidate from `beta/0.8.7` and restart Home Assistant. Do not delete the working lock entry or re-pair it.
+2. With the DL105 online, open Settings → Devices & services → Tapo Local → the DL105 entry and download integration diagnostics before touching the doorbell. The `access_research.doorbell_probe` section contains a bounded summary of the last normal native response and the comparison response.
+3. Press the physical doorbell once without operating the bolt or entering any credential. Note whether the Tapo app itself shows the press. Allow at least 120 seconds for a new history poll, then download diagnostics again.
+4. Repeat with two separate doorbell presses. Compare the `record_groups` and `newest_record_types` arrays for 7 and 15 in the before/after downloads. Share **only** these summaries and whether the app showed a ring, plus model, hardware, firmware and elapsed time; do not include raw lock records, names, PINs, identifiers, timestamps or session files.
+5. If a record changes, confirm its exact task/alarm/subtype and request mask before adding a numeric mapping or regular extended polling. If neither response changes, the doorbell may be reported through a different local endpoint or only through a vendor notification, and this history path cannot yet deliver a reliable press.
+
+The probe runs only when downloading diagnostics for an online DL105 with fresh recognized native history. A device error or invalid signature is reported as a generic failure; existing access history remains untouched. The probe summary includes only bounded numeric enum codes, recognized event labels and counts, not personal credentials or record times. The actual DL105 ring path and latency must be hardware-qualified before promoting 0.8.7 to production.
 
 ## Scope
 Enrollment, credential management and biometric template retrieval are out of scope. Use the Tapo app for enrollment and management.

@@ -25,7 +25,11 @@ METHODS = {
     "bluetooth": "bluetooth", "key": "key", "palm_vein": "palm_vein",
     "palm vein": "palm_vein", "voice": "voice",
 }
-EVENT_TYPES = frozenset(("lock", "unlock", "access_failed", "access", "alarm"))
+DOORBELL_RING = "doorbell_ring"
+# Accept only an explicit press/ring label, never an inferred numeric code.
+# The DL105 native numeric encoding has not yet been established (#31).
+DOORBELL_LABELS = frozenset((DOORBELL_RING, "doorbell_press", "doorbell_pressed"))
+EVENT_TYPES = frozenset(("lock", "unlock", "access_failed", "access", "alarm", DOORBELL_RING))
 NATIVE_METHODS = {1: "fingerprint", 3: "app", 5: "keypad", 7: "manual", 10: "alexa"}
 # DL105 firmware 1.0.12, reported in issue #31. Unknown codes are not failures.
 NATIVE_WRONG_TRY = {
@@ -76,6 +80,15 @@ def _result(value: Any) -> str | None:
     return RESULTS.get(value.strip().lower()) if isinstance(value, str) else None
 
 
+def _is_ring(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() in DOORBELL_LABELS
+
+
+def _ring_record(timestamp: int, index: int | None = None) -> dict:
+    return {"record_index": index, "timestamp": timestamp, "event_type": DOORBELL_RING,
+            "method": None, "user": None, "credential": None, "result": None}
+
+
 def _record(value: Any) -> dict | None:
     if not isinstance(value, dict):
         return None
@@ -84,6 +97,9 @@ def _record(value: Any) -> dict | None:
     if timestamp is None or not isinstance(event_type, str):
         return None
     event_type = event_type.strip().lower()
+    if _is_ring(event_type):
+        # A visitor event is not an access attempt. Ignore credential metadata.
+        return _ring_record(timestamp)
     if event_type not in EVENT_TYPES:
         return None
     outcome = _result(value.get("result"))
@@ -113,7 +129,17 @@ def _native_record(value: Any) -> dict | None:
         return None
     timestamp = _timestamp(value.get("timestamp"))
     task = value.get("task_type")
-    if timestamp is None or type(task) is not int or task not in (0, 1, 2):
+    if timestamp is None:
+        return None
+    index = value.get("record_index")
+    if type(index) is not int or not 0 <= index <= 2**63 - 1:
+        index = None
+    # A numeric task code alone is insufficient evidence of a ring. Do not
+    # override the established lock, unlock, or alarm meanings.
+    if (task is None or (type(task) is int and task not in (0, 1, 2)) or _is_ring(task)):
+        if _is_ring(value.get("event_type")) or _is_ring(task):
+            return _ring_record(timestamp, index)
+    if type(task) is not int or task not in (0, 1, 2):
         return None
     event_type = {0: "lock", 1: "unlock", 2: "alarm"}[task]
     details = value.get({0: "lock_type", 1: "unlock_type", 2: "alarm_type"}[task])
@@ -136,9 +162,6 @@ def _native_record(value: Any) -> dict | None:
             "wrong_try_type": wrong_try_type,
             "description": description,
         }
-    index = value.get("record_index")
-    if type(index) is not int or not 0 <= index <= 2**63 - 1:
-        index = None
     return {
         "record_index": index, "timestamp": timestamp, "event_type": event_type,
         "method": method, "result": result,
@@ -175,6 +198,7 @@ def normalize_native(response: Any) -> dict:
         "last_unlock": next((r for r in records if r["event_type"] == "unlock"), None),
         "last_result": next((r["result"] for r in ordered if r["result"] is not None), None),
         "last_alarm": next((r for r in ordered if "description" in r), None),
+        "last_doorbell_ring": next((r for r in ordered if r["event_type"] == DOORBELL_RING), None),
     }
 
 
@@ -192,7 +216,8 @@ def normalize(status: Any, logs: Any, count: Any) -> dict:
                 unique[record_key(record)] = record
     # A nonempty list containing no recognized records is not evidence of support.
     history = history and (not raw or bool(unique))
-    records = sorted(unique.values(), key=lambda item: item["timestamp"], reverse=True)[:MAX_RECORDS]
+    ordered = sorted(unique.values(), key=lambda item: item["timestamp"], reverse=True)
+    records = ordered[:MAX_RECORDS]
     total = count.get("total_count")
     if type(total) is not int or not 0 <= total <= 2**31 - 1:
         total = None
@@ -213,10 +238,59 @@ def normalize(status: Any, logs: Any, count: Any) -> dict:
         last = {"timestamp": None, "event_type": "unlock", "method": direct_method,
                 "user": direct_user, "result": direct_result}
     # Avoid creating synthetic historical records from current status.
-    latest_result = records[0]["result"] if records else direct_result
+    latest_result = next((r["result"] for r in ordered if r["event_type"] != DOORBELL_RING),
+                         direct_result)
     return {"supported": history or total is not None or last is not None or direct_result is not None,
             "history_supported": history, "total": total, "records": records,
-            "last_unlock": last, "last_result": latest_result}
+            "last_unlock": last, "last_result": latest_result,
+            "last_doorbell_ring": next((r for r in ordered if r["event_type"] == DOORBELL_RING), None)}
+
+
+def native_record_summary(response: Any) -> dict:
+    """Report only bounded record codes/shapes for hardware qualification.
+
+    No timestamps, IDs, labels, raw data, or arbitrary keys/strings leave
+    the parser. The newest records are listed first solely for comparison.
+    """
+    raw = _payload(response).get("record_list")
+    if not isinstance(raw, list):
+        return {"record_list_present": False}
+    groups: dict[tuple, int] = {}
+    recent = []
+    items = [item for item in raw[:MAX_SCAN] if isinstance(item, dict)]
+    items.sort(key=lambda item: (_timestamp(item.get("timestamp")) or 0,
+                                 item.get("record_index") if type(item.get("record_index")) is int else -1),
+               reverse=True)
+    for item in items:
+        task = _alarm_code(item.get("task_type"))
+        alarm = item.get("alarm_type")
+        alarm = alarm if isinstance(alarm, dict) else {}
+        parsed = _native_record(item)
+        kind = parsed["event_type"] if parsed else None
+        if kind not in EVENT_TYPES:
+            kind = None
+        # Only these explicitly selected, integer enum fields are exposed.
+        doorbell = item.get("doorbell_type")
+        doorbell_code = _alarm_code(doorbell.get("type")) if isinstance(doorbell, dict) else _alarm_code(doorbell)
+        ring = item.get("ring_type")
+        ring_code = _alarm_code(ring.get("type")) if isinstance(ring, dict) else _alarm_code(ring)
+        alarm_code = _alarm_code(alarm.get("type"))
+        wrong_try = _alarm_code(alarm.get("wrong_try_type"))
+        key = (task, alarm_code, wrong_try, doorbell_code, ring_code, kind)
+        groups[key] = groups.get(key, 0) + 1
+        if len(recent) < 8:
+            recent.append(key)
+
+    def describe(key: tuple) -> dict:
+        task, alarm, wrong_try, doorbell, ring, kind = key
+        return {"task_type": task, "alarm_type": alarm, "wrong_try_type": wrong_try,
+                "doorbell_type": doorbell, "ring_type": ring, "recognized_event": kind}
+
+    return {"record_list_present": True, "records_returned": len(raw),
+            "records_scanned": len(items), "scan_truncated": len(raw) > MAX_SCAN,
+            "record_groups": [{**describe(key), "count": count} for key, count in list(groups.items())[:32]],
+            "groups_truncated": len(groups) > 32,
+            "newest_record_types": [describe(key) for key in recent]}
 
 
 class EventCursor:
@@ -261,6 +335,20 @@ class LockAccessReader:
         self.snapshot: dict = {}
         self.diagnostics: dict[str, str] = {}
         self.source: str | None = None
+        self.native_summary: dict = {}
+
+    async def async_probe_doorbell(self, device: Any) -> dict:
+        """On-demand signed comparison; never replace the operational history."""
+        result = {"normal_fetch_type": 7, "normal": self.native_summary,
+                  "candidate_fetch_type": 15}
+        try:
+            response = await device.async_probe_extended_access()
+        except (DLKLAPConnectionError, DLKLAPSessionError):
+            return {**result, "candidate_status": "transport_or_signature_failure"}
+        except DLKLAPLocalError:
+            return {**result, "candidate_status": "device_rejected"}
+        return {**result, "candidate_status": "response_received",
+                "candidate": native_record_summary(response)}
 
     async def async_update(self, device: Any) -> dict:
         now = monotonic()
@@ -273,6 +361,7 @@ class LockAccessReader:
             try:
                 response = await device.async_read_access("getDoorlockRecords")
                 outcomes["getDoorlockRecords"] = "response_received"
+                self.native_summary = native_record_summary(response)
                 native = normalize_native(response)
                 if native["supported"]:
                     snapshot = native

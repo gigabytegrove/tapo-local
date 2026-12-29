@@ -364,8 +364,14 @@ class DLKLAPLocalDevice:
                 "getDoorlockRecords": {"fetch_type": 7, "user_limit": 0, "sa_user_id": "local_1"},
             }
             access_read = method in access_params
+            # fetch_type=15 is a bounded, unverified extension of the native
+            # history request, permitted only for a DL105 diagnostic comparison.
+            extended_access = (method == "getDoorlockRecords"
+                               and lock_base_model(getattr(self, "model", "")) == "DL105"
+                               and params == {"fetch_type": 15, "user_limit": 0, "sa_user_id": "local_1"}
+                               and type(params["fetch_type"]) is int)
             if access_read and (
-                params != access_params[method]
+                (params != access_params[method] and not extended_access)
                 or not require_signature
                 or allow_renewal
                 or experimental_target is not None
@@ -577,6 +583,20 @@ class DLKLAPLocalDevice:
             raise DLKLAPLocalError("Unknown access read")
         return await self._request(
             method, params, require_signature=True, allow_renewal=False
+        )
+
+    async def async_probe_extended_access(self) -> dict[str, Any]:
+        """Compare DL105 history with a candidate widened read mask on demand.
+
+        Do not interpret the mask or its numeric record codes as verified;
+        no additional writes, credentials, renewal or background polling.
+        """
+        if lock_base_model(self.model) != "DL105":
+            raise DLKLAPLocalError("Extended history probe is for DL105 only")
+        return await self._request(
+            "getDoorlockRecords",
+            {"fetch_type": 15, "user_limit": 0, "sa_user_id": "local_1"},
+            require_signature=True, allow_renewal=False,
         )
 
     async def get_state(self) -> dict[str, Any]:

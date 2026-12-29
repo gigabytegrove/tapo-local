@@ -295,6 +295,150 @@ class NativeReader(unittest.IsolatedAsyncioTestCase):
                          ["getDoorlockRecords"] * 3)
 
 
+class DoorbellParsing(unittest.TestCase):
+    @staticmethod
+    def ring(index=2, timestamp=T + 1, task=3, label="doorbell_press"):
+        # Synthetic explicit label, NOT a claim that task 3 means ring on DL105.
+        return {"record_index": index, "timestamp": timestamp, "task_type": task,
+                "event_type": label, "user_name": "sensitive", "pin": "4321"}
+
+    def test_explicit_ring_is_not_unlock_alarm_or_access_result(self):
+        data = access.normalize_native({"record_list": [
+            self.ring(), native_record(1, T, method=3),
+        ]})
+        ring = data["last_doorbell_ring"]
+        self.assertEqual(ring["event_type"], "doorbell_ring")
+        self.assertEqual(ring["record_index"], 2)
+        self.assertEqual(ring["timestamp"], T + 1)
+        self.assertIsNone(ring["user"])
+        self.assertIsNone(ring["credential"])
+        self.assertIsNone(ring["result"])
+        self.assertEqual(data["last_unlock"]["record_index"], 1)
+        self.assertEqual(data["last_result"], "success")
+        self.assertIsNone(data["last_alarm"])
+        self.assertNotIn("sensitive", repr(data))
+        self.assertNotIn("4321", repr(data))
+
+    def test_unknown_codes_and_contradictory_records_never_ring(self):
+        for item in (
+            {"timestamp": T, "task_type": 3, "doorbell_type": {"type": 0}},
+            {"timestamp": T, "task_type": 2, "alarm_type": {"type": 3}},
+            self.ring(task=1), self.ring(task=2), self.ring(task=True),
+            self.ring(timestamp=False), self.ring(label="doorbell"),
+        ):
+            with self.subTest(item=item):
+                self.assertIsNone(access.normalize_native({"record_list": [item]})["last_doorbell_ring"])
+
+    def test_legacy_explicit_ring_keeps_access_result(self):
+        data = access.normalize({}, {"log_list": [
+            {"timestamp": T+1, "event_type": "doorbell_pressed", "result": "failed",
+             "user": "Test User"},
+            record(T, result="success"),
+        ]}, {})
+        self.assertEqual(data["last_doorbell_ring"]["event_type"], "doorbell_ring")
+        self.assertIsNone(data["last_doorbell_ring"]["result"])
+        self.assertIsNone(data["last_doorbell_ring"]["user"])
+        self.assertEqual(data["last_result"], "success")
+        self.assertEqual(data["last_unlock"]["timestamp"], T)
+
+    def test_last_ring_survives_recent_history_limit(self):
+        data = access.normalize_native({"record_list": [
+            self.ring(1, T),
+            *[native_record(i+2, T+i+1) for i in range(access.MAX_RECORDS)],
+        ]})
+        self.assertEqual(len(data["records"]), access.MAX_RECORDS)
+        self.assertEqual(data["last_doorbell_ring"]["timestamp"], T)
+
+    def test_summary_keeps_only_bounded_enum_values(self):
+        raw = {"record_list": [
+            {"record_index": 123456789, "timestamp": T, "task_type": 3,
+             "ring_type": {"type": 42, "secret": "private-value"},
+             "alarm_type": {"type": 8, "wrong_try_type": True},
+             "device_id": "private-id", "event_type": "private-label",
+             "name": "private-name", "pin": "4321"},
+            self.ring(2, T+1),
+            {"timestamp": T, "task_type": False, "ring_type": "private-ring"},
+        ]}
+        summary = access.native_record_summary(raw)
+        self.assertEqual(summary["records_returned"], 3)
+        self.assertEqual(summary["newest_record_types"][0]["recognized_event"], "doorbell_ring")
+        unknown = next(group for group in summary["record_groups"] if group["ring_type"] == 42)
+        self.assertIsNone(unknown["recognized_event"])
+        self.assertEqual(unknown["task_type"], 3)
+        self.assertEqual(unknown["alarm_type"], 8)
+        self.assertIsNone(unknown["wrong_try_type"])
+        self.assertNotIn("private", repr(summary))
+        self.assertNotIn("4321", repr(summary))
+        self.assertNotIn(str(T), repr(summary))
+        self.assertNotIn("123456789", repr(summary))
+        self.assertEqual(access.native_record_summary({}), {"record_list_present": False})
+        bounded = access.native_record_summary({"record_list": [
+            {"task_type": i} for i in range(access.MAX_SCAN + 10)]})
+        self.assertEqual(bounded["records_scanned"], access.MAX_SCAN)
+        self.assertEqual(len(bounded["record_groups"]), 32)
+        self.assertEqual(len(bounded["newest_record_types"]), 8)
+        self.assertTrue(bounded["scan_truncated"])
+        self.assertTrue(bounded["groups_truncated"])
+
+
+class DoorbellProbe(unittest.IsolatedAsyncioTestCase):
+    async def test_extended_request_is_signed_bounded_and_dl105_only(self):
+        device = object.__new__(backend.DLKLAPLocalDevice)
+        device.model = "DL105(US)"
+        device._request = AsyncMock(return_value={})
+        await device.async_probe_extended_access()
+        device._request.assert_awaited_once_with("getDoorlockRecords",
+            {"fetch_type": 15, "user_limit": 0, "sa_user_id": "local_1"},
+            require_signature=True, allow_renewal=False)
+        device.model = "DL100"
+        with self.assertRaises(backend.DLKLAPLocalError):
+            await device.async_probe_extended_access()
+        self.assertEqual(device._request.await_count, 1)
+
+    async def test_extended_guard_rejects_all_nonapproved_variants(self):
+        import asyncio
+        device = object.__new__(backend.DLKLAPLocalDevice)
+        device._request_lock = asyncio.Lock()
+        params = {"fetch_type": 15, "user_limit": 0, "sa_user_id": "local_1"}
+        for model, data, signed, renew in (
+            ("DL100", params, True, False),
+            ("DL105", params, False, False),
+            ("DL105", params, True, True),
+            ("DL105", {**params, "fetch_type": 15.0}, True, False),
+            ("DL105", {**params, "fetch_type": 8}, True, False),
+            ("DL105", {**params, "user_limit": 1}, True, False),
+        ):
+            device.model = model
+            with self.assertRaisesRegex(backend.DLKLAPLocalError, "Invalid access history read"):
+                await device._request("getDoorlockRecords", data,
+                                      require_signature=signed, allow_renewal=renew)
+
+    async def test_probe_never_overwrites_operational_history(self):
+        device = types.SimpleNamespace(
+            async_read_access=AsyncMock(return_value={"record_list": [native_record()]}),
+            async_probe_extended_access=AsyncMock(side_effect=[
+                {"record_list": [DoorbellParsing.ring()]},
+                backend.DLKLAPLocalError("sensitive device error"),
+                backend.DLKLAPSessionError("sensitive signature error"),
+            ]),
+        )
+        reader = access.LockAccessReader()
+        snapshot = await reader.async_update(device)
+        self.assertEqual(device.async_probe_extended_access.await_count, 0)
+        first = await reader.async_probe_doorbell(device)
+        self.assertEqual(first["normal_fetch_type"], 7)
+        self.assertEqual(first["candidate_fetch_type"], 15)
+        self.assertEqual(first["normal"]["records_returned"], 1)
+        self.assertEqual(first["candidate"]["record_groups"][0]["recognized_event"], "doorbell_ring")
+        self.assertIs(reader.snapshot, snapshot)
+        self.assertIsNone(snapshot["last_doorbell_ring"])
+        self.assertEqual((await reader.async_probe_doorbell(device))["candidate_status"], "device_rejected")
+        failure = await reader.async_probe_doorbell(device)
+        self.assertEqual(failure["candidate_status"], "transport_or_signature_failure")
+        self.assertNotIn("sensitive", repr(failure))
+        self.assertIs(reader.snapshot, snapshot)
+
+
 class AlarmEntityContracts(unittest.TestCase):
     """Execute the production entity classes with lightweight HA base stubs."""
 
@@ -323,6 +467,7 @@ class AlarmEntityContracts(unittest.TestCase):
             "TPLinkLocalCoordinator": object,
             "SensorDeviceClass": types.SimpleNamespace(TIMESTAMP="timestamp"),
             "EventCursor": access.EventCursor, "EVENT_TYPES": access.EVENT_TYPES,
+            "DOORBELL_RING": access.DOORBELL_RING,
             "as_datetime": access.as_datetime, "callback": lambda func: func,
         }
         for module, name in (("sensor", "TPLinkLockAccessSensor"),
@@ -371,3 +516,33 @@ class AlarmEntityContracts(unittest.TestCase):
         self.assertEqual(attrs["wrong_try_type"], 0)
         self.assertEqual(attrs["method"], "fingerprint")
         self.assertEqual(attrs["description"], "Failed fingerprint attempt")
+
+
+    def test_doorbell_timestamp_and_event_delivery(self):
+        event = self.namespace["TPLinkLockAccessEvent"](self.coordinator)
+        event.events = []
+        sensor = self.namespace["TPLinkLockAccessSensor"](
+            self.coordinator, "last_doorbell_ring", "Last doorbell ring")
+        self.assertEqual(sensor._attr_device_class, "timestamp")
+        self.assertFalse(sensor.available)
+        self.coordinator.lock_access = access.normalize_native({"record_list": [
+            DoorbellParsing.ring(3), DoorbellParsing.ring(2), native_record(),
+        ]})
+        event._handle_coordinator_update()
+        event._handle_coordinator_update()
+        self.assertEqual([kind for kind, _ in event.events], ["doorbell_ring", "doorbell_ring"])
+        self.assertEqual([attrs["record_index"] for _, attrs in event.events], [2, 3])
+        self.assertIsNone(event.events[0][1]["user"])
+        self.assertEqual(sensor.native_value, access.as_datetime(T+1))
+        self.assertTrue(sensor.available)
+        self.coordinator.lock_access["fresh"] = False
+        self.assertFalse(sensor.available)
+
+    def test_existing_ring_history_is_not_replayed_on_startup(self):
+        self.coordinator.lock_access = access.normalize_native({"record_list": [
+            DoorbellParsing.ring(), native_record(),
+        ]})
+        event = self.namespace["TPLinkLockAccessEvent"](self.coordinator)
+        event.events = []
+        event._handle_coordinator_update()
+        self.assertEqual(event.events, [])

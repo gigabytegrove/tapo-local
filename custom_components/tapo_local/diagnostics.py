@@ -8,7 +8,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_ENCRYPTION_TYPE, CONF_TRANSPORT, TRANSPORT_XOR, safe_raw_lock_status
+from .const import CONF_ENCRYPTION_TYPE, CONF_TRANSPORT, TRANSPORT_XOR, lock_base_model, safe_raw_lock_status
 from .transport_migration import entry_mac
 
 TO_REDACT = {
@@ -89,6 +89,15 @@ async def async_get_config_entry_diagnostics(
     if coordinator.is_lock:
         info = coordinator.sysinfo
         device = coordinator.device
+        reader = getattr(coordinator, "lock_access_reader", None)
+        # Explicitly downloading diagnostics is the only trigger for this
+        # candidate local read. No extra background battery drain; reported
+        # codes are strictly redacted and never used to fire events.
+        doorbell_probe = None
+        if (lock_base_model(entry.data.get("model")) == "DL105"
+                and reader is not None and reader.source == "native"
+                and reader.snapshot.get("fresh") and coordinator.lock_status_is_fresh):
+            doorbell_probe = await reader.async_probe_doorbell(device)
 
         return {
             "model": _safe_scalar(entry.data.get("model")),
@@ -105,6 +114,7 @@ async def async_get_config_entry_diagnostics(
             "access_research": {
                 "reads": dict(coordinator.lock_access_reader.diagnostics)
                 if getattr(coordinator, "lock_access_reader", None) is not None else {},
+                "doorbell_probe": doorbell_probe,
                 "history_shape_recognized": bool(getattr(coordinator, "lock_access", {}).get("history_supported")),
                 "last_unlock_fields_present": {
                     key: value is not None

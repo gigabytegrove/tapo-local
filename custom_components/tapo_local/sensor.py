@@ -20,7 +20,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import is_experimental_lock_model, lock_base_model, safe_raw_lock_status
 from .lock_calibration import calibrated_label
-from .lock_access import as_datetime, MODELS
+from .lock_access import as_datetime, DOORBELL_RING, MODELS
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
 from .kasa_feature_entity import MANUAL_FEATURE_IDS, TPLinkKasaFeatureEntity
@@ -56,6 +56,10 @@ async def async_setup_entry(
                 ("access_history", "Recent access records"),
             ):
                 entities.append(TPLinkLockAccessSensor(coordinator, key, name))
+            if (lock_base_model(entry.data.get("model")) == "DL105"
+                    or coordinator.lock_access.get("last_doorbell_ring")):
+                entities.append(TPLinkLockAccessSensor(
+                    coordinator, "last_doorbell_ring", "Last doorbell ring"))
         async_add_entities(entities)
         return
 
@@ -323,7 +327,7 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
     def __init__(self, coordinator: TPLinkLocalCoordinator, key: str, name: str) -> None:
         super().__init__(coordinator, key=key, name=name)
         self.key = key
-        if key in ("last_unlock_time", "last_lock_time"):
+        if key in ("last_unlock_time", "last_lock_time", "last_doorbell_ring"):
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
 
     @property
@@ -342,12 +346,15 @@ class TPLinkLockAccessSensor(TPLinkLocalEntity, SensorEntity):
             return data.get("last_result")
         if self.key == "last_alarm":
             return (data.get("last_alarm") or {}).get("description")
+        if self.key == "last_doorbell_ring":
+            return as_datetime((data.get("last_doorbell_ring") or {}).get("timestamp"))
         if self.key == "last_unlock_time":
             return as_datetime(unlock.get("timestamp"))
         if self.key == "last_lock_time":
             return as_datetime(next((r["timestamp"] for r in data.get("records", []) if r["event_type"] == "lock"), None))
         if self.key == "last_lock_activity":
-            return next((r["event_type"] for r in data.get("records", [])), None)
+            return next((r["event_type"] for r in data.get("records", [])
+                         if r["event_type"] != DOORBELL_RING), None)
         if self.key == "last_unlock_credential":
             return unlock.get("credential")
         return unlock.get("method" if self.key == "last_unlock_method" else "user")
