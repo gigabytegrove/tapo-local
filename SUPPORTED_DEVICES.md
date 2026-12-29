@@ -22,7 +22,7 @@ This document separates:
 | KS200M | motion wall switch | IOT/XOR TCP 9999 | Verified |
 | DL100 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock |
 | DL130 | smart lock | DLKLAP HTTP 80 | Verified, including physical lock/unlock (uses the shared DLKLAP backend) |
-| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Control after calibration; physical qualification pending |
+| DL105 | smart lock | Explicit DLKLAP HTTP 80 | Control after calibration; community-confirmed access history and doorbell recognition on US firmware 1.0.12 (#31) |
 | DL110 | smart lock | Explicit DLKLAP HTTP 80 | Community verified corrected beta.3; control after calibration |
 
 ## Legacy Kasa IOT / XOR
@@ -225,9 +225,9 @@ Fingerprint and palm-vein enrollment, keypad credential management and the DL130
 
 ## Tapo DL105 and DL110
 
-0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 physical confirmation is pending. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
+0.8.0 includes normal Home Assistant lock and unlock after calibration on DL105/DL110 with explicit DLKLAP/HTTP port 80 discovery. Corrected beta.3 DL110 operation was physically confirmed by contributors; DL105 access history and doorbell recognition were subsequently confirmed in issue #31; broader control and recovery qualification remains open. Existing calibration and sessions are retained. See [qualification instructions](docs/DL110_EXPERIMENTAL.md).
 
-DL105 (US) signed access history was confirmed in issue #31. The refreshed 0.8.7-beta recognizes its numeric doorbell records; physical Home Assistant retesting of the corrected ring path is pending.
+DL105 (US) firmware 1.0.12 signed access history and corrected doorbell recognition were confirmed on physical hardware in issue #31 and are included in 0.8.7.
 
 ## Tapo DLW10
 
@@ -259,4 +259,4 @@ A model appearing in this document means Tapo Local has a compatible implementat
 
 ### Access records
 
-DL100, DL105, DL110, DL130 and DLW10 automatically try signed local history reads. The DL105 native history schema was reported working on US firmware 1.0.12 in issue #31; the integrated beta and other models still need physical confirmation. Access metadata and events depend on recognized device responses. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).
+DL100, DL105, DL110, DL130 and DLW10 automatically try signed local history reads. The DL105 native history schema was reported working on US firmware 1.0.12 in issue #31; the integrated 0.8.7 release candidate was confirmed on DL105, while other models still need physical confirmation. Access metadata and events depend on recognized device responses. Fingerprint enrollment and biometric template handling are not supported. See [access qualification](docs/LOCK_ACCESS_RECORDS.md).

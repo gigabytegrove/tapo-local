@@ -1,27 +1,32 @@
 # Changelog
 
-## 0.8.7-beta
+## 0.8.7
 
 ### Added
 
 - Signed local door lock history through getDoorlockRecords, reported working on DL105 (US) firmware 1.0.12 by [@nemws1](https://github.com/nemws1) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Includes fingerprint and credential labels, keypad, app, manual and Alexa activity where reported.
 - Last unlock credential, last lock time and last lock activity sensors; access events include the reported credential label and record index.
-- Beta refresh: [@nemws1](https://github.com/nemws1) confirmed failed fingerprint attempts (wrong-try code 0) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Fingerprint failures and keypad wrong-try alarms (code 1) appear as failed access; unknown alarms remain generic.
+- [@nemws1](https://github.com/nemws1) confirmed failed fingerprint attempts (wrong-try code 0) in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Fingerprint failures and keypad wrong-try alarms (code 1) appear as failed access; unknown alarms remain generic.
 - New Last alarm sensor reports the latest alarm description and available timestamp, record index, method, result and alarm codes. Recent history and access events include alarm details. Last access result shows the most recent known result; unknown alarms do not fabricate a success or failure.
-- DL105 doorbell history: [@nemws1](https://github.com/nemws1) confirmed five records with task type 3 and record fetch type 4 in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). The normal signed fetch type 7 read already returns these. The beta now maps this exact DL105 pair to the existing doorbell event, Last doorbell ring timestamp and recent history; other numeric pairs remain unknown. Diagnostic summaries include the record fetch type.
+- DL105 doorbell history: [@nemws1](https://github.com/nemws1) confirmed five records with task type 3 and record fetch type 4 in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). The normal signed fetch type 7 read already returns these. This release maps this exact DL105 pair to the existing doorbell event, Last doorbell ring timestamp and recent history; other numeric pairs remain unknown. Diagnostic summaries include the record fetch type.
 
 ### Changed
 
 - All supported DLKLAP locks try the native signed read automatically, retaining the previous candidate methods as fallback. History errors cannot renew the session or interrupt bolt control. Stale history entities become unavailable until a successful read.
 - Recent history is bounded to 25 records; no startup event replay. Repeated records are deduplicated by device record index and timestamp where available.
 
+### Validation
+
+- The final beta passed 666 automated test executions across three supported python-kasa versions, as reported in [#31](https://github.com/gigabytegrove/tapo-local/issues/31#issuecomment-8175753840).
+- Community hardware confirmation of the corrected DL105 doorbell recognition completed issue #31.
+
 ### Upgrade notes
 
-Install or redownload this refreshed 0.8.7-beta prerelease through HACS and restart Home Assistant. If already running the earlier beta, manually redownload the same version; the version number has not changed. Existing entries and entity IDs are retained; no re-pairing or additional permission is needed for history. This beta does not change existing lock control safety policies.
+Update to 0.8.7 through HACS and restart Home Assistant. Existing stable and beta users can upgrade without re-pairing or additional permission. Existing entries, entity IDs and lock control safety policies are retained.
 
 ### Known limitations
 
-DL105 history was reported by the contributor; the integrated beta has not been validated on physical hardware. Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. The keypad alarm indicates too many failed attempts, not individual PIN failures. The corrected DL105 ring classification still needs a physical retest in Home Assistant; other models and unknown task/alarm codes are not inferred as a visitor press. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
+DL105 (US) firmware 1.0.12 access history and corrected doorbell recognition were confirmed on physical hardware by [@nemws1](https://github.com/gigabytegrove/tapo-local/issues/31#issuecomment-8188435796). Other DLKLAP models may reject the history request. Polling is every two minutes when supported and may miss records outside the device's returned window. The keypad alarm indicates too many failed attempts, not individual PIN failures. Other models and unknown task/alarm codes are not inferred as a visitor press. Friendly credential labels can be stored by Home Assistant Recorder; PINs and biometric templates are not requested.
 
 ## 0.8.6
 

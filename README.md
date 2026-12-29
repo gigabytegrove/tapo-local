@@ -179,11 +179,11 @@ Feature suggestions and code contributions are welcome. See [CONTRIBUTING.md](CO
 
 ## DL105 and DL110 lock support
 
-Normal lock control is available after calibration. Corrected beta.3 DL110 control and battery reporting were confirmed by community testers. DL105 physical confirmation is pending. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
+Normal lock control is available after calibration. Corrected beta.3 DL110 control and battery reporting were confirmed by community testers. DL105 access history and doorbell recognition have community hardware confirmation (issue #31); broader control and recovery qualification remains open. See [the qualification guide](docs/DL110_EXPERIMENTAL.md) and report results in [issue #8](https://github.com/gigabytegrove/tapo-local/issues/8).
 
 ## Lock access records
 
-DL100, DL105, DL110, DL130 and DLW10 automatically attempt signed local access-record reads. In 0.8.7-beta, native history is available where the device returns recognized records; DL105 (US) firmware 1.0.12 was reported working in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Other models remain unconfirmed. DL105 signed doorbell records now map to a doorbell event and Last doorbell ring timestamp; physical retesting is pending. Recognized responses expose methods, user and credential labels, timestamps, recent history, access events and the last alarm (reported fingerprint failures and keypad wrong-try alarms). Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
+DL100, DL105, DL110, DL130 and DLW10 automatically attempt signed local access-record reads. In 0.8.7, native history is available where the device returns recognized records; DL105 (US) firmware 1.0.12 was reported working in [#31](https://github.com/gigabytegrove/tapo-local/issues/31). Other models remain unconfirmed. DL105 signed doorbell records map to a doorbell event and Last doorbell ring timestamp, confirmed by the contributor on physical hardware in [#31](https://github.com/gigabytegrove/tapo-local/issues/31#issuecomment-8188435796). Recognized responses expose methods, user and credential labels, timestamps, recent history, access events and the last alarm (reported fingerprint failures and keypad wrong-try alarms). Enrollment and biometric templates remain outside the integration's scope. See [access-record qualification](docs/LOCK_ACCESS_RECORDS.md).
 
 ## Experimental automatic lock address recovery
 
