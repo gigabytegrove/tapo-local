@@ -4,6 +4,7 @@
 
 ### Added
 
+- Per-device polling can be configured from 10 to 300 seconds. The ordinary device default is now 10 seconds; locks retain their 30-second default. Existing shorter intervals are clamped. Scheduled and manually requested state refreshes share a per-device rate limiter, including after a config-entry reload; failed polls also observe the minimum.
 - Legacy Kasa motion switches now expose Motion inactivity timeout in milliseconds (5000–1800000), when the device reports the native PIR timeout. It controls the switch's hardware lighting behavior, not the Home Assistant motion binary sensor.
 - Safe restart restarts a supported PIR switch, waits for it to return, verifies its identity and rearms the PIR only if it was enabled before restart. The ordinary Restart button is unchanged.
 - An optional per-device Recycle legacy PIR connection after polling setting closes the XOR TCP socket after successful polls without discarding cached features. Off by default; not applied to non-PIR, KLAP or lock devices.

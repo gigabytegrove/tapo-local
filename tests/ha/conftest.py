@@ -37,3 +37,28 @@ async def strip():
     await device.start_discovery()
     yield device
     await device.close()
+
+
+@pytest.fixture(autouse=True)
+def polling_clock(monkeypatch):
+    """Run actual poll gates against a deterministic monotonic test clock."""
+    import asyncio
+    from custom_components.tapo_local import coordinator
+    from custom_components.tapo_local.polling import PollGate
+
+    class Clock:
+        now = 0.0
+
+        def time(self):
+            return self.now
+
+        async def sleep(self, delay):
+            self.now += delay
+            await asyncio.sleep(0)
+
+    clock = Clock()
+    monkeypatch.setattr(
+        coordinator, "PollGate",
+        lambda: PollGate(clock=clock.time, sleep=clock.sleep),
+    )
+    return clock
