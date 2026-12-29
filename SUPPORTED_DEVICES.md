@@ -194,7 +194,8 @@ Typical child mappings include:
 ### Hub limitations
 
 - S200B/S200D live button-press event streams are not advertised yet because the reference python-kasa fixtures do not provide the event behavior Tapo Local needs.
-- KE100 thermostat/climate control is not advertised until Tapo Local implements a proper Home Assistant climate platform.
+- KE100-style valves exposing the public python-kasa Thermostat module receive a native climate entity. Physical validation remains pending; a hub-compatible model alone is not proof of working valve control.
+- Hubs exposing the Alarm module receive a native siren; tones, duration and volume use the device-reported features.
 - H200 camera/video functions are not advertised; the hub/sensor path does not imply camera streaming support.
 
 ## Tapo DL100
@@ -240,7 +241,6 @@ Tapo Local intentionally does not claim first-class support for these categories
 - cameras
 - doorbells
 - robot vacuums
-- thermostats / climate devices
 - button-event remotes requiring live event delivery
 
 Those need dedicated Home Assistant platform behavior before they are considered supported by Tapo Local.

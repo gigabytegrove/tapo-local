@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
+from time import monotonic
 from datetime import timedelta
 import logging
 from typing import Any
@@ -15,6 +17,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     CONF_POLL_INTERVAL,
+    CONF_LOCK_HISTORY_INTERVAL,
+    DEFAULT_LOCK_HISTORY_INTERVAL,
     CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_TRANSPORT,
     DOMAIN,
@@ -26,7 +30,8 @@ from .const import (
 from .dlklap_backend import DLKLAPConnectionError
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
-from .polling import PollGate, normalize_poll_interval
+from .polling import PollGate, normalize_poll_interval, normalize_history_interval
+from .connection_health import ConnectionHealth
 from .const import lock_base_model
 from .lock_access import LockAccessReader, MODELS
 from .discovery import DISCOVERY_SUPPORTED
@@ -77,8 +82,11 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._address_recovery = LockAddressRecovery(hass, entry) if self.is_lock else None
 
         self.lock_access_reader = (
-            LockAccessReader() if self.is_lock and lock_base_model(self.model) in MODELS else None
+            LockAccessReader(normalize_history_interval(
+                entry.options.get(CONF_LOCK_HISTORY_INTERVAL, DEFAULT_LOCK_HISTORY_INTERVAL)
+            )) if self.is_lock and lock_base_model(self.model) in MODELS else None
         )
+        self.connection_health = ConnectionHealth()
         self.lock_access: dict[str, Any] = {}
         self.session_store: LockSessionStore | None = None
 
@@ -146,7 +154,23 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Scheduled, explicit and service-triggered coordinator refreshes all
         # take the same slot, including the first refresh after a reload.
         async with self._poll_gate.slot():
-            return await self._async_poll_data()
+            started = monotonic()
+            outcome = "error"
+            try:
+                data = await self._async_poll_data()
+                outcome = "stale" if self.is_lock and self._consecutive_connection_failures else "success"
+                return data
+            except ConfigEntryAuthFailed:
+                outcome = "authentication"
+                raise
+            except UpdateFailed as exc:
+                outcome = "authentication" if isinstance(exc.__cause__, TPLinkLocalAuthError) else "unreachable"
+                raise
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                self.connection_health.record(started, outcome)
 
     async def _async_poll_data(self) -> dict[str, Any]:
         try:

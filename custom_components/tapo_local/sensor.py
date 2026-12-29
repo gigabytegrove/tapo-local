@@ -33,7 +33,12 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors for the selected local backend."""
     coordinator: TPLinkLocalCoordinator = entry.runtime_data
-    entities: list[SensorEntity] = []
+    entities: list[SensorEntity] = [
+        TPLinkPollDiagnostic(coordinator, "outcome", "Connection status"),
+        TPLinkPollDiagnostic(coordinator, "last_success", "Last successful poll"),
+        TPLinkPollDiagnostic(coordinator, "last_duration_ms", "Poll duration"),
+        TPLinkPollDiagnostic(coordinator, "consecutive_failures", "Consecutive failed polls"),
+    ]
 
     if coordinator.is_lock:
         entities.append(TPLinkDLKLAPBatterySensor(coordinator))
@@ -111,6 +116,30 @@ ENERGY_FEATURES: dict[str, tuple[SensorDeviceClass, SensorStateClass]] = {
         SensorDeviceClass.ENERGY, SensorStateClass.TOTAL_INCREASING
     ),
 }
+
+
+class TPLinkPollDiagnostic(TPLinkLocalEntity, SensorEntity):
+    """Expose cached connection health even when ordinary entities are offline."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, metric, name):
+        super().__init__(coordinator, key=f"poll_{metric}", name=name)
+        self.metric = metric
+        if metric == "last_success":
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+        elif metric == "last_duration_ms":
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.MILLISECONDS
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        return getattr(self.coordinator.connection_health, self.metric)
 
 
 class TPLinkDLKLAPBatterySensor(TPLinkLocalEntity, SensorEntity):

@@ -192,3 +192,17 @@ def runtime_identity_matches(
             positive = True
 
     return positive or not require_evidence
+
+
+def signed_state_mac(record: dict[str, Any], *, expected_id: str | None,
+                     expected_model: str, signatures_verified: bool) -> str | None:
+    """Register a MAC only with verified signed state and exact device identity."""
+    if not signatures_verified or not stable_id(expected_id):
+        return None
+    ids = [record[key] for key in ID_KEYS if record.get(key)]
+    if not ids or any(value != expected_id for value in ids):
+        return None
+    if lock_base_model(record.get("model")) != lock_base_model(expected_model):
+        return None
+    mac = extract_mac(record)
+    return normalize_mac(mac)

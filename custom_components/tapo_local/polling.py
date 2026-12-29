@@ -7,10 +7,11 @@ from contextlib import asynccontextmanager
 from time import monotonic
 from typing import Any
 
-from .const import MAX_POLL_INTERVAL, MIN_POLL_INTERVAL
+from .const import (MAX_POLL_INTERVAL, MIN_POLL_INTERVAL, DEFAULT_LOCK_HISTORY_INTERVAL,
+                    MIN_LOCK_HISTORY_INTERVAL, MAX_LOCK_HISTORY_INTERVAL)
 
 
-def validate_poll_interval(value: Any) -> int:
+def validate_poll_interval(value: Any, *, minimum=MIN_POLL_INTERVAL, maximum=MAX_POLL_INTERVAL) -> int:
     """Accept only whole seconds in the supported configurable range."""
     if isinstance(value, bool):
         raise ValueError("Polling interval must be a whole number")
@@ -20,7 +21,7 @@ def validate_poll_interval(value: Any) -> int:
         raise ValueError("Polling interval must be a whole number") from exc
     if not isinstance(value, str) and seconds != value:
         raise ValueError("Polling interval must be a whole number")
-    if not MIN_POLL_INTERVAL <= seconds <= MAX_POLL_INTERVAL:
+    if not minimum <= seconds <= maximum:
         raise ValueError("Polling interval is outside the allowed range")
     return seconds
 
@@ -34,6 +35,17 @@ def normalize_poll_interval(value: Any, default: int) -> int:
     except (TypeError, ValueError, OverflowError):
         return default
     return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, seconds))
+
+
+def normalize_history_interval(value: Any) -> int:
+    """Clamp historical values and preserve the conservative default."""
+    if isinstance(value, bool):
+        return DEFAULT_LOCK_HISTORY_INTERVAL
+    try:
+        seconds = int(value)
+    except (ValueError, TypeError, OverflowError):
+        return DEFAULT_LOCK_HISTORY_INTERVAL
+    return max(MIN_LOCK_HISTORY_INTERVAL, min(MAX_LOCK_HISTORY_INTERVAL, seconds))
 
 
 class PollGate:

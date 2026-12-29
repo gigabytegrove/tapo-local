@@ -34,7 +34,7 @@ from .const import (
 )
 from .dependency import TPLinkLocalDependencyError, async_ensure_kasa
 from .const import is_experimental_lock_model
-from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id
+from .lock_identity import CONF_LOCK_IDENTITY_MAC, stable_id, signed_state_mac
 from .errors import TPLinkLocalAuthError
 from .lock_calibration import experimental_control_allowed
 from .lock_session_store import LockSessionStore, lock_store
@@ -52,6 +52,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.CLIMATE,
     Platform.EVENT,
     Platform.FAN,
     Platform.LIGHT,
@@ -59,6 +60,7 @@ PLATFORMS = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SIREN,
     Platform.SWITCH,
 ]
 
@@ -326,6 +328,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(entry, data=new_data)
 
     if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
+        # Never register a MAC inferred from an unauthenticated discovery reply.
+        # Only a fresh, signed state tied to the exact saved lock can supply it.
+        registered_mac = format_mac(signed_state_mac(
+            coordinator.sysinfo, expected_id=stable_id(entry.unique_id),
+            expected_model=entry.data.get("model", ""),
+            signatures_verified=device.signatures_verified and coordinator.lock_status_is_fresh,
+        ))
+        if registered_mac and not entry_mac(entry):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_MAC: registered_mac}
+            )
         private_data[CONF_SESSION] = device.export_session()
         await session_store.async_save_now()
         coordinator.session_store = session_store

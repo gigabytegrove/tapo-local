@@ -12,11 +12,12 @@ from datetime import datetime, timezone
 from time import monotonic
 from typing import Any
 
-from .const import lock_base_model
+from .const import lock_base_model, DEFAULT_LOCK_HISTORY_INTERVAL
+from .polling import normalize_history_interval
 from .dlklap_backend import DLKLAPConnectionError, DLKLAPLocalError, DLKLAPSessionError
 
 MODELS = frozenset(("DL100", "DL105", "DL110", "DL130", "DLW10"))
-POLL_SECONDS = 120
+POLL_SECONDS = DEFAULT_LOCK_HISTORY_INTERVAL
 RETRY_SECONDS = 600
 MAX_RECORDS = 25
 MAX_SCAN = 512
@@ -337,7 +338,8 @@ class EventCursor:
 class LockAccessReader:
     """Bound optional polling; failures cannot invalidate the main lock poll."""
 
-    def __init__(self) -> None:
+    def __init__(self, interval: int = POLL_SECONDS) -> None:
+        self.interval = normalize_history_interval(interval)
         self.next_poll = 0.0
         self.snapshot: dict = {}
         self.diagnostics: dict[str, str] = {}
@@ -405,5 +407,5 @@ class LockAccessReader:
         else:
             self.snapshot = {**(self.snapshot or normalize({}, {}, {})), "fresh": False}
         self.diagnostics = outcomes
-        self.next_poll = monotonic() + (POLL_SECONDS if valid else RETRY_SECONDS)
+        self.next_poll = monotonic() + (self.interval if valid else max(self.interval, RETRY_SECONDS))
         return self.snapshot

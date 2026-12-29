@@ -6,7 +6,7 @@ Thanks for helping. Bug reports and device suggestions are welcome even if you d
 
 - **dev:** All ongoing development, documentation updates, and tests. Open working pull requests against dev.
 - **main:** The public release branch. Only tested changes are promoted from dev to main through a release pull request.
-- The only long-lived branches are dev and main. Do not push development fixes directly to main.
+- The only long-lived branches are dev and main. The maintainer has explicitly authorized temporary dev-0.9.x work while 0.8.8 remains qualified on dev. Do not push development fixes directly to main.
 
 ## Before submitting a change
 

@@ -52,6 +52,19 @@ class TPLinkLocalAuthenticationError(TPLinkLocalBackendError, TPLinkLocalAuthErr
     """The device rejected the supplied local authentication material."""
 
 
+async def _call_native_module(module, method: str, *args, **kwargs):
+    """Translate public module failures without retrying physical commands."""
+    action = getattr(module, method, None)
+    if not callable(action):
+        raise TPLinkLocalBackendError("The device does not expose this capability")
+    try:
+        return await action(*args, **kwargs)
+    except AuthenticationError as exc:
+        raise TPLinkLocalAuthenticationError(str(exc)) from exc
+    except (KasaException, OSError, ValueError, TypeError, KeyError) as exc:
+        raise TPLinkLocalBackendError("The local device rejected the capability request") from exc
+
+
 def kasa_device_config(
     host: str,
     timeout: int = 5,
@@ -106,8 +119,9 @@ class KasaLocalChild:
 
     is_child = True
 
-    def __init__(self, device: KasaDevice) -> None:
+    def __init__(self, device: KasaDevice, operation_lock: asyncio.Lock | None = None) -> None:
         self._device = device
+        self._operation_lock = operation_lock or asyncio.Lock()
 
     @property
     def features(self) -> Mapping[str, Feature]:
@@ -128,6 +142,7 @@ class KasaLocalChild:
         except (KasaException, ValueError, KeyError, TypeError, AttributeError):
             return default
 
+    @_serialized
     async def set_feature(self, feature_id: str, value: Any = None) -> None:
         feature = self.get_feature(feature_id)
         if feature is None:
@@ -138,6 +153,18 @@ class KasaLocalChild:
             await feature.set_value(value)
         except (KasaException, ValueError, TypeError) as exc:
             raise TPLinkLocalBackendError(str(exc)) from exc
+
+    def get_module(self, module):
+        """Return an initialized module on this child."""
+        try:
+            return self._device.modules.get(module)
+        except (KasaException, AttributeError):
+            return None
+
+    @_serialized
+    async def call_module(self, module, method: str, *args, **kwargs):
+        """Serialize native child writes with parent polling and maintenance."""
+        return await _call_native_module(self.get_module(module), method, *args, **kwargs)
 
     @property
     def device_id(self) -> str:
@@ -250,7 +277,7 @@ class KasaLocalDevice:
         if self._device is None:
             return []
         try:
-            return [KasaLocalChild(child) for child in self._device.children]
+            return [KasaLocalChild(child, self._operation_lock) for child in self._device.children]
         except (KasaException, AttributeError):
             return []
 
@@ -273,6 +300,21 @@ class KasaLocalDevice:
             feature_id in features
             for feature_id in ("brightness", "color_temperature", "hsv")
         )
+
+    def get_module(self, module):
+        """Return an initialized public python-kasa capability module."""
+        if self._device is None:
+            return None
+        try:
+            return self._device.modules.get(module)
+        except (KasaException, AttributeError):
+            return None
+
+    @_serialized
+    async def call_module(self, module, method: str, *args, **kwargs):
+        """Serialize native writes with device polling and maintenance."""
+        await self.async_connect()
+        return await _call_native_module(self.get_module(module), method, *args, **kwargs)
 
     def get_feature(self, feature_id: str) -> Feature | None:
         """Return a python-kasa feature by id."""

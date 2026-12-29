@@ -216,3 +216,30 @@ def test_lights_accept_transitions():
         SimpleNamespace(entry=SimpleNamespace(unique_id="bulb"))
     )
     assert entity.supported_features == LightEntityFeature.TRANSITION
+
+
+async def test_lock_history_options_and_cached_health(hass, entry):
+    import voluptuous as vol
+    from custom_components.tapo_local.diagnostics import async_get_config_entry_diagnostics
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]
+    for interval in (10, 120, 3600):
+        assert schema({"poll_interval": 30, "lock_history_interval": interval})["lock_history_interval"] == interval
+    for interval in (9, 3601):
+        with pytest.raises(vol.Invalid):
+            schema({"poll_interval": 30, "lock_history_interval": interval})
+    data = await async_get_config_entry_diagnostics(hass, entry)
+    assert data["lock_history_interval_seconds"] == 120
+    assert data["connection_health"]["outcome"] == "success"
+
+
+async def test_lock_dhcp_hint_does_not_replace_address(hass, entry):
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "mac": "A0:B1:C2:D3:E4:F5"})
+    packet = SimpleNamespace(ip="192.168.20.99", hostname="lock", macaddress="a0b1c2d3e4f5")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "dhcp"}, data=packet
+    )
+    assert result["reason"] == "lock_recovery_hint_saved"
+    assert entry.data["host"] == "192.0.2.10"
+    assert entry.runtime_data._address_recovery._recent_hint() == "192.168.20.99"

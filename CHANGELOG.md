@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+
+- Native Home Assistant siren control for devices that expose python-kasa's Alarm module, including supported hubs. Select a supported sound, volume or duration and start or stop it locally.
+- Native climate entities for thermostats that expose the public Thermostat module through a supported hub. Heating, current and target temperature, mode and device-reported limits are available without additional polling.
+- Built-in lighting effects are available directly through supported Light entities. Existing select entities and IDs are retained.
+- Configurable lock access-history interval from 10–3600 seconds (default 120). Reads remain part of the normal state poll; failed history reads back off at least 600 seconds.
+- Cache-only connection health diagnostics and optional disabled-by-default diagnostic sensors for last successful poll, result, duration and consecutive failures. A retained last-known lock state is marked stale in the health data.
+
+### Fixed
+
+- Register a lock MAC only when a fresh signed state proves the exact saved identity and model. A matching DHCP notification can retain an address hint, even while the previous address still works. Recovery tests that hint only after connection failures, using the existing signed session; no scan or cloud authorization is performed for the hint. Existing scan opt-in is unchanged.
+- Distinguish advertised TPAP authentication from other unsupported transports during discovery. TPAP itself is not yet implemented.
+
+### Upgrade notes
+
+Existing entries, sessions, calibration, entity identities and the ten-second polling floor are preserved. Generic feature entities remain alongside native entities to avoid breaking automations.
+
+### Known limitations
+
+Native alarm, thermostat and lighting-effect operations need hardware qualification. A DHCP hint is available for loaded locks with a verified MAC; locks that do not report identity and MAC in signed state continue to need manual address reconfiguration or the existing optional scan. The full PR #28 reconciliation, TPAP transport, cameras, robot vacuums and historical energy import are not part of this development milestone.
+
 ## 0.8.8
 
 ### Added

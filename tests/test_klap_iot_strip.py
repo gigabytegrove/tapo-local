@@ -82,6 +82,9 @@ class DiscoveryClassificationTests(unittest.TestCase):
                     "supported",
                 )
 
+    def test_tpap_identified_without_claiming_transport_support(self):
+        self.assertEqual(self.result(family="SMART.TAPOPLUG", encryption="TPAP"), "unsupported_tpap")
+
     def test_iot_family_never_uses_smart_aes(self):
         self.assertEqual(self.result(encryption="AES"), "unsupported_transport")
         self.assertEqual(

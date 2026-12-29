@@ -235,6 +235,34 @@ class RecoveryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.entry.data["host"], "172.20.0.99")
         self.assertEqual(self.entry.unique_id, "stable-lock-id")
 
+    async def test_dhcp_hint_never_probes_until_recovery_and_requires_verification(self):
+        self.entry.options["auto_recovery"] = False
+        self.assertFalse(self.service.offer_hint("8.8.8.8"))
+        self.assertFalse(self.service.offer_hint("172.20.0.100"))
+        self.assertTrue(self.service.offer_hint("172.20.0.99"))
+        self.device.async_relocate.assert_not_awaited()
+        self.device.async_relocate.return_value = None
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock()) as scanner:
+            self.assertIsNone(await self.service.try_recover(self.device))
+            scanner.assert_not_awaited()
+        self.device.async_relocate.assert_awaited_once()
+        self.assertEqual(self.updates, [])
+
+    async def test_verified_dhcp_hint_adopts_without_scan(self):
+        self.entry.options["auto_recovery"] = False
+        async def relocate(host, *, expected_id, can_commit, commit_host):
+            self.assertEqual(expected_id, self.entry.unique_id)
+            self.assertTrue(can_commit())
+            commit_host()
+            return {"sysinfo": {"lock_status": 0}}
+        self.device.async_relocate.side_effect = relocate
+        self.assertTrue(self.service.offer_hint("172.20.0.99"))
+        with patch.object(recovery, "async_scan_local_devices", new=AsyncMock()) as scanner:
+            self.assertIsNotNone(await self.service.try_recover(self.device))
+            scanner.assert_not_awaited()
+        self.assertEqual(self.entry.data["host"], "172.20.0.99")
+        self.assertEqual(len(self.updates), 1)
+
     async def test_disabled_and_ambiguous_do_not_probe(self):
         self.entry.options["auto_recovery"] = False
         with patch.object(recovery, "async_scan_local_devices", new=AsyncMock()) as scanner:

@@ -32,6 +32,10 @@ from .const import (
     CONF_LOGIN_VERSION,
     CONF_MAC,
     CONF_POLL_INTERVAL,
+    CONF_LOCK_HISTORY_INTERVAL,
+    DEFAULT_LOCK_HISTORY_INTERVAL,
+    MIN_LOCK_HISTORY_INTERVAL,
+    MAX_LOCK_HISTORY_INTERVAL,
     CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_AUTO_RECOVERY,
     CONF_RECOVERY_NETWORK,
@@ -65,7 +69,7 @@ from .discovery import (
 )
 from .network_scan import async_scan_selected_networks, validate_discovery_target
 from .lock_recovery import validate_recovery_network
-from .polling import normalize_poll_interval, validate_poll_interval
+from .polling import normalize_poll_interval, validate_poll_interval, normalize_history_interval
 from .transport_migration import (
     STATUS_UNREACHABLE,
     async_check_transport,
@@ -827,6 +831,15 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         if entry is None:
             return self.async_abort(reason="no_devices_found")
+        if entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP:
+            # Do not use the ordinary Kasa backend for locks. A matching MAC is
+            # a hint only; the coordinator verifies the existing signed session
+            # after a failed state poll, including hints received while healthy.
+            if entry.state is config_entries.ConfigEntryState.LOADED:
+                recovery = getattr(entry.runtime_data, "_address_recovery", None)
+                if recovery is not None and recovery.offer_hint(host):
+                    return self.async_abort(reason="lock_recovery_hint_saved")
+            return self.async_abort(reason="already_configured")
         if entry.data.get(CONF_HOST) == host or (
             entry.state is config_entries.ConfigEntryState.LOADED
             and entry.runtime_data.last_update_success
@@ -1788,6 +1801,16 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     )
                 except ValueError:
                     errors[CONF_POLL_INTERVAL] = "invalid_poll_interval"
+            if is_lock and CONF_LOCK_HISTORY_INTERVAL in user_input:
+                try:
+                    user_input[CONF_LOCK_HISTORY_INTERVAL] = validate_poll_interval(
+                        user_input[CONF_LOCK_HISTORY_INTERVAL],
+                        minimum=MIN_LOCK_HISTORY_INTERVAL, maximum=MAX_LOCK_HISTORY_INTERVAL,
+                    )
+                except ValueError:
+                    errors[CONF_LOCK_HISTORY_INTERVAL] = "invalid_history_interval"
+            elif not is_lock:
+                user_input.pop(CONF_LOCK_HISTORY_INTERVAL, None)
             if not can_recycle_pir:
                 user_input.pop(CONF_CLOSE_CONNECTION_AFTER_POLL, None)
             calibrate = user_input.pop("calibrate_lock_status", False)
@@ -1834,6 +1857,13 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
             ),
         }
+        if is_lock:
+            fields[vol.Required(
+                CONF_LOCK_HISTORY_INTERVAL,
+                default=normalize_history_interval(values.get(
+                    CONF_LOCK_HISTORY_INTERVAL, DEFAULT_LOCK_HISTORY_INTERVAL)),
+            )] = vol.All(vol.Coerce(int), vol.Range(
+                min=MIN_LOCK_HISTORY_INTERVAL, max=MAX_LOCK_HISTORY_INTERVAL))
         if can_recycle_pir:
             fields[vol.Optional(
                 CONF_CLOSE_CONNECTION_AFTER_POLL,

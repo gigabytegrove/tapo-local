@@ -100,6 +100,10 @@ async def async_get_config_entry_diagnostics(
             doorbell_probe = await reader.async_probe_doorbell(device)
 
         return {
+            "entry": _entry_details(entry),
+            "connection_health": coordinator.connection_health.snapshot(),
+            "poll_interval_seconds": coordinator.update_interval.total_seconds(),
+            "lock_history_interval_seconds": reader.interval if reader else None,
             "model": _safe_scalar(entry.data.get("model")),
             "fresh_status": coordinator.lock_status_is_fresh,
             "raw_lock_status": safe_raw_lock_status(
@@ -130,6 +134,8 @@ async def async_get_config_entry_diagnostics(
 
     return {
         "entry": _entry_details(entry),
+        "connection_health": coordinator.connection_health.snapshot(),
+        "poll_interval_seconds": coordinator.update_interval.total_seconds(),
         "state": async_redact_data(
             coordinator.data or {},
             TO_REDACT,

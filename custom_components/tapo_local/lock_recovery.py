@@ -19,6 +19,7 @@ from .network_scan import (
 
 _LOGGER = logging.getLogger(__name__)
 RECOVERY_COOLDOWN = 300.0
+DHCP_HINT_TTL = 900.0
 MAX_RECOVERY_ADDRESSES = 256
 _SCAN_KEY = f"{DOMAIN}_lock_recovery"
 
@@ -86,6 +87,28 @@ class LockAddressRecovery:
     def __init__(self, hass: Any, entry: Any) -> None:
         self.hass = hass
         self.entry = entry
+        self._dhcp_hint: tuple[str, float] | None = None
+
+    def offer_hint(self, host: str) -> bool:
+        """Retain a DHCP hint without sending requests or changing the entry."""
+        try:
+            if ("/" in host or validate_discovery_target(host) != host
+                    or host == "255.255.255.255"
+                    or host == self.entry.data.get("host")):
+                return False
+        except ValueError:
+            return False
+        self._dhcp_hint = (host, time.monotonic())
+        return True
+
+    def _recent_hint(self) -> str | None:
+        if self._dhcp_hint is None:
+            return None
+        host, received = self._dhcp_hint
+        if time.monotonic() - received > DHCP_HINT_TTL:
+            self._dhcp_hint = None
+            return None
+        return host
 
     async def _network(self, old_host: str) -> str | None:
         explicit = validate_recovery_network(
@@ -114,8 +137,10 @@ class LockAddressRecovery:
         }
 
     async def try_recover(self, device: Any) -> dict[str, Any] | None:
+        hint = self._recent_hint()
+        scan_enabled = self.entry.options.get(CONF_AUTO_RECOVERY) is True
         if (
-            self.entry.options.get(CONF_AUTO_RECOVERY) is not True
+            (not scan_enabled and hint is None)
             or lock_base_model(self.entry.data.get("model")) not in SUPPORTED_LOCK_MODELS
         ):
             return None
@@ -143,25 +168,33 @@ class LockAddressRecovery:
                 return None
             attempts[self.entry.entry_id] = now
             try:
-                network = await self._network(old_host)
-                if network is None:
-                    _LOGGER.debug("Lock recovery has no eligible subnet; configure the recovery network")
-                    return None
-                async with asyncio.timeout(15):
-                    candidates = await async_scan_local_devices(network, lock_only=True)
-                host = select_candidate(
-                    candidates, network=network, expected_id=expected_id,
-                    model=self.entry.data.get("model", ""), old_host=old_host,
-                    occupied_hosts=self._occupied_hosts(),
-                )
-                if host is None:
-                    return None
+                if hint is not None:
+                    # One hint attempt per cooldown; never scan or probe other
+                    # candidates in the same recovery transaction.
+                    self._dhcp_hint = None
+                    host = hint
+                    if host == old_host or host in self._occupied_hosts():
+                        return None
+                else:
+                    network = await self._network(old_host)
+                    if network is None:
+                        _LOGGER.debug("Lock recovery has no eligible subnet; configure the recovery network")
+                        return None
+                    async with asyncio.timeout(15):
+                        candidates = await async_scan_local_devices(network, lock_only=True)
+                    host = select_candidate(
+                        candidates, network=network, expected_id=expected_id,
+                        model=self.entry.data.get("model", ""), old_host=old_host,
+                        occupied_hosts=self._occupied_hosts(),
+                    )
+                    if host is None:
+                        return None
 
                 def can_commit() -> bool:
                     return (
                         self.entry.unique_id == expected_id
                         and self.entry.data.get("host") == old_host
-                        and self.entry.options.get(CONF_AUTO_RECOVERY) is True
+                        and (hint is not None or self.entry.options.get(CONF_AUTO_RECOVERY) is True)
                         and host not in self._occupied_hosts()
                         and any(
                             other is self.entry

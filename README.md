@@ -36,6 +36,8 @@
 **Legacy Kasa PIR motion switches:** Tapo Local exposes live motion, sensitivity, range, enable/disable and signal diagnostics. Since 0.8.8, supported legacy XOR motion switches also expose Motion inactivity timeout (milliseconds) and Safe restart, which rearms an already-enabled PIR after restarting the same verified device. Connection recycling is optional per device, off by default and experimental; it is not a proven fix for firmware lockups. See [PIR maintenance](docs/PIR_MAINTENANCE.md).
 
 
+Supported hub alarm modules can expose native sirens, and supported hub-connected thermostat modules can expose climate controls. Lights offering built-in effects expose those in the native light entity. Connection health diagnostics are available without additional polling. Lock access-history intervals are independently configurable from 10–3600 seconds (default 120); reads remain within scheduled device polls. See [native capabilities](docs/NATIVE_CAPABILITIES.md).
+
 You can add compatible smart switches, plugs, lights, fans, and sensors to Home Assistant. Supported locks appear as normal Home Assistant lock entities. Your Home Assistant automations can then use those entities.
 
 The device model and firmware matter. See the [supported-device list](SUPPORTED_DEVICES.md) for models and what has actually been tested with this integration. A model listed as supported by the underlying python-kasa library is **not** the same as a model tested here on physical hardware.
@@ -153,7 +155,8 @@ Keep your working configuration entries. HACS updates replace the integration co
 | Compatible plugs and wall switches | On/off switches |
 | Compatible bulbs, strips, and dimmers | Light controls |
 | Supported fan controls | Fan controls |
-| Supported hubs and child sensors | Motion, contact, leak, temperature, humidity and battery information |
+| Supported hubs and child sensors | Motion, contact, leak, temperature, humidity, battery and native siren where supported |
+| Supported hub-connected thermostats | Native heating, temperature and target control |
 | Tapo DL100 | Lock control, lock status and battery information |
 | Tapo DL130 | Lock control, lock status and battery information (shared DLKLAP backend) |
 | Tapo DL110 | Calibrated local lock control, state and battery; community verified on DLKLAP firmware |
@@ -161,7 +164,7 @@ Keep your working configuration entries. HACS updates replace the integration co
 
 The currently documented hands-on test models are **KS200, KS200M, DL100, DL130 and DL110**. Support for other devices depends on their hardware revision, local communication protocol, and which features Tapo Local can map into Home Assistant. See the [full device list](SUPPORTED_DEVICES.md).
 
-**Not currently offered as first-class platforms:** cameras, video doorbells, robot vacuums, thermostat/climate control, and live button-press events from S200B/S200D.
+**Not currently offered as first-class platforms:** cameras, video doorbells, robot vacuums, and live button-press events from S200B/S200D.
 
 ## Privacy and network use
 
@@ -196,7 +199,7 @@ DL100, DL105, DL110 and DL130 entries can enable bounded, identity-verified IP r
 
 ## Development and releases
 
-- **`dev` is the only branch for ongoing work.** Changes, documentation updates, and tests belong there.
+- **`dev` is the normal branch for ongoing work.** Temporary `dev-0.9.x` development is isolated while 0.8.8 awaits promotion. Changes, documentation updates, and tests belong there.
 - **`main` is the public release branch.** Work reaches `main` through a reviewed pull request from `dev` after local validation. GitHub Actions are not used; releases are published manually by the maintainer.
 - Public version numbers come from `custom_components/tapo_local/manifest.json`. A documentation-only edit on `dev` does not change that version or create a new release.
 - Read the [changelog](CHANGELOG.md) for what changed, and use [GitHub Releases](https://github.com/gigabytegrove/tapo-local/releases) for public versions. Development commits are not advertised as installed releases.

@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from kasa import Module
+from homeassistant.exceptions import HomeAssistantError
+from .errors import TPLinkLocalRuntimeError
+
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_EFFECT,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
     ATTR_TRANSITION,
@@ -40,7 +45,28 @@ async def async_setup_entry(
 class TPLinkKasaLight(TPLinkLocalEntity, LightEntity):
     """A Kasa/Tapo bulb, light strip, or dimmer."""
 
-    _attr_supported_features = LightEntityFeature.TRANSITION
+    @property
+    def supported_features(self) -> LightEntityFeature:
+        flags = LightEntityFeature.TRANSITION
+        if self.effect_list:
+            flags |= LightEntityFeature.EFFECT
+        return flags
+
+    @property
+    def effect_list(self) -> list[str] | None:
+        device = getattr(self.coordinator, "device", None)
+        module = device.get_module(Module.LightEffect) if device is not None else None
+        if module is None:
+            return None
+        try:
+            return list(module.effect_list)
+        except (AttributeError, KeyError, ValueError, TypeError):
+            return None
+
+    @property
+    def effect(self) -> str | None:
+        module = self.coordinator.device.get_module(Module.LightEffect)
+        return module.effect if module is not None else None
 
     def __init__(self, coordinator: TPLinkLocalCoordinator) -> None:
         super().__init__(coordinator, key="light", name=None)
@@ -155,6 +181,20 @@ class TPLinkKasaLight(TPLinkLocalEntity, LightEntity):
             if transition is not None
             else None
         )
+
+        effect = kwargs.get(ATTR_EFFECT)
+        if effect is not None:
+            if effect not in (self.effect_list or []):
+                raise HomeAssistantError("The requested light effect is not supported")
+            try:
+                await self.coordinator.device.call_module(
+                    Module.LightEffect, "set_effect", effect,
+                    brightness=brightness_pct, transition=transition_ms,
+                )
+            except TPLinkLocalRuntimeError as exc:
+                raise HomeAssistantError(str(exc)) from exc
+            await self.coordinator.async_request_refresh()
+            return
 
         await self.coordinator.device.set_light_state(
             on=True,

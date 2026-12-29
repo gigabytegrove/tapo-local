@@ -85,6 +85,9 @@ def classify_discovery(discovery: dict[str, Any]) -> str:
     """
     if str(discovery.get("device_type") or "") not in SUPPORTED_SMART_FAMILIES:
         return "unsupported_device"
+    scheme = discovery.get("mgt_encrypt_schm")
+    if isinstance(scheme, dict) and str(scheme.get("encrypt_type") or "").upper() == "TPAP":
+        return "unsupported_tpap"
     if smart_connection_from_discovery(discovery) is None:
         return "unsupported_transport"
     return DISCOVERY_SUPPORTED
