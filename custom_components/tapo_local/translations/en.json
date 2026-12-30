@@ -16,11 +16,12 @@
       },
       "smart_credentials": {
         "title": "Local device authentication",
-        "description": "This device uses an authenticated local protocol. Enter the TP-Link account credentials currently authorized for the device. Tapo Local uses them only to verify the device locally and stores authorization in its private storage after setup. TPAP requires owner credentials for subsequent local logins. For a TPAP TLS device with a privately issued certificate, enter an independently verified SHA-256 fingerprint.",
+        "description": "This device uses an authenticated local protocol. Enter the TP-Link account credentials currently authorized for the device. Tapo Local uses them only to verify the device locally and stores authorization in its private storage after setup. TPAP stores the selected authentication mode and authorized secret for subsequent local logins. Choose setup passcode or shared token only if you have the authorized device-specific secret. For a TPAP TLS device with a privately issued certificate, enter an independently verified SHA-256 fingerprint.",
         "data": {
           "username": "TP-Link account email",
           "password": "TP-Link account password",
-          "tpap_fingerprint": "TPAP TLS certificate SHA-256 fingerprint (optional)"
+          "tpap_fingerprint": "TPAP TLS certificate SHA-256 fingerprint (optional)",
+          "tpap_passcode_type": "TPAP authentication type (enter the authorized secret in Password)"
         }
       },
       "dl100_credentials": {
@@ -69,11 +70,12 @@
       },
       "update_transport": {
         "title": "Update local connection",
-        "description": "{device} at {host} no longer accepts the older local protocol and now requires authenticated local control (KLAP or TPAP). Enter the TP-Link account credentials authorized for this device. Tapo Local checks that it is the same device and updates the existing entry; entities, history and automations stay as they are. Authorization is kept in private storage. TPAP requires owner credentials for subsequent local logins.",
+        "description": "{device} at {host} no longer accepts the older local protocol and now requires authenticated local control (KLAP or TPAP). Enter the TP-Link account credentials authorized for this device. Tapo Local checks that it is the same device and updates the existing entry; entities, history and automations stay as they are. Authorization is kept in private storage. TPAP stores the selected authentication mode and authorized secret for subsequent local logins. Choose setup passcode or shared token only if you have the authorized device-specific secret.",
         "data": {
           "username": "TP-Link account email",
           "password": "TP-Link account password",
-          "tpap_fingerprint": "TPAP TLS certificate SHA-256 fingerprint (optional)"
+          "tpap_fingerprint": "TPAP TLS certificate SHA-256 fingerprint (optional)",
+          "tpap_passcode_type": "TPAP authentication type (enter the authorized secret in Password)"
         }
       }
     },

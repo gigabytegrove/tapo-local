@@ -1,6 +1,8 @@
 """TPAP config entry, real authenticated backend, and private authorization."""
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -9,15 +11,20 @@ from custom_components.tapo_local import kasa_backend
 import test_tpap_transport as wire_fixture
 
 
-async def test_tpap_entry_has_only_private_authorization(hass, hass_storage):
+@pytest.mark.parametrize(("pake", "passcode_type"), [(2, "userpw"), (0, "default_userpw"), (3, "shared_token")])
+async def test_tpap_entry_has_only_private_authorization(hass, hass_storage, pake, passcode_type):
     wire = wire_fixture.WireTests()
     await wire.asyncSetUp()
     wire.smart_mode = True
+    wire.pake = [pake]
+    wire.passcode_type = passcode_type
+    if pake != 2:
+        wire.extra_crypt = None
     host = "127.0.0.1"
     packet = {
         "device_type": "SMART.TAPOPLUG", "device_model": "P110",
         "device_id": "fixture-tpap-id", "mac": "AA-BB-CC-DD-EE-FF",
-        "tpap": {"tls": 0, "port": wire.port, "pake": [2], "dac": 0},
+        "tpap": {"tls": 0, "port": wire.port, "pake": [pake], "dac": 0},
     }
     original_probe = kasa_backend.KasaLocalDevice.async_probe
 
@@ -34,7 +41,7 @@ async def test_tpap_entry_has_only_private_authorization(hass, hass_storage):
             )
             assert result["step_id"] == "smart_credentials"
             result = await hass.config_entries.flow.async_configure(
-                result["flow_id"], {"username": "owner@example.invalid", "password": "test-password"}
+                result["flow_id"], {"username": "owner@example.invalid", "password": "test-password", "tpap_passcode_type": passcode_type}
             )
             assert result["type"] == FlowResultType.CREATE_ENTRY
             await hass.async_block_till_done()
@@ -43,6 +50,7 @@ async def test_tpap_entry_has_only_private_authorization(hass, hass_storage):
         assert entry.data["encryption_type"] == "TPAP"
         assert "credentials_hash" not in entry.data
         assert "test-password" not in str(entry.data)
+        assert "tpap_passcode_type" not in entry.data
         assert hass_storage[f"tapo_local.kasa_credentials.{entry.entry_id}"]["data"]["credentials_hash"].startswith("tpap:")
         assert not any(key.startswith("tapo_local.tpap_pending.") for key in hass_storage)
         await hass.config_entries.async_reload(entry.entry_id)

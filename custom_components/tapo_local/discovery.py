@@ -50,7 +50,10 @@ def smart_connection_from_discovery(
         if (not family.startswith("SMART.")
                 or type(port) is not int or not 1 <= port <= 65535
                 or type(tls) is not int or tls not in (0, 1, 2)
-                or tpap.get("dac", 0) != 0 or not isinstance(tpap.get("pake"), list) or 2 not in tpap["pake"] or 0 in tpap["pake"]):
+                or type(tpap.get("dac", 0)) is not int or tpap.get("dac", 0) != 0
+                or not isinstance(tpap.get("pake"), list)
+                or any(type(mode) is not int for mode in tpap["pake"])
+                or not {0, 2, 3}.intersection(tpap["pake"])):
             return None
         if family in {"SMART.IPCAMERA", "SMART.TAPODOORBELL"} and tls == 0:
             return None

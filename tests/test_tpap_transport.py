@@ -11,7 +11,7 @@ import unittest
 
 import test_kasa_backend  # registers the dependency-only package
 from aiohttp import web
-from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM, ChaCha20Poly1305
 from ecdsa import NIST256p, VerifyingKey
 from kasa import Credentials
 from kasa.exceptions import AuthenticationError, KasaException
@@ -48,6 +48,10 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         self.bad_confirmation = False
         self.bad_sequence = False
         self.dac = 0
+        self.pake = [2]
+        self.encryption = "aes_128_ccm"
+        self.passcode_type = "userpw"
+        self.extra_crypt = {"type": "password_shadow", "params": {"passwd_id": 4}}
         self.smart_mode = False
         self.device_on = False
         self.m, self.n = point(tpap.M), point(tpap.N)
@@ -69,14 +73,14 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         self.port = site._server.sockets[0].getsockname()[1]
         self.addAsyncCleanup(self.runner.cleanup)
 
-    def transport(self, password="test-password", stored=None):
+    def transport(self, password="test-password", stored=None, passcode_type=None):
         config = backend.kasa_device_config("127.0.0.1", device_family="SMART.TAPOPLUG",
                                             encryption_type="AES", http_port=self.port,
                                             username="owner@example.invalid" if stored is None else None,
                                             password=password if stored is None else None,
                                             credentials_hash=stored)
         config.port_override = self.port
-        transport = tpap.TpapTransport(config=config)
+        transport = tpap.TpapTransport(config=config, passcode_type=passcode_type)
         self.addAsyncCleanup(transport.close)
         return transport
 
@@ -86,13 +90,15 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         self.requests.append(params)
         method = params["sub_method"]
         if method == "discover":
-            result = {"tpap": {"port": self.port, "tls": 0, "pake": [2], "dac": self.dac}}
+            result = {"tpap": {"port": int(request.host.rsplit(":", 1)[1]), "tls": int(request.secure), "pake": self.pake, "dac": self.dac}}
         elif method == "pake_register":
+            self.assertEqual(params["passcode_type"], self.passcode_type)
+            self.assertIn(self.encryption, params["encryption"])
             self.context = hashlib.sha256(b"PAKE V1" + base64.b64decode(params["user_random"]) + self.dev_random).digest()
             result = {"dev_random": b64(self.dev_random), "dev_salt": b64(self.salt),
                       "dev_share": b64(encode(self.Y)), "cipher_suites": 1,
-                      "iterations": 1000, "encryption": "aes_128_ccm",
-                      "extra_crypt": {"type": "password_shadow", "params": {"passwd_id": 4}}}
+                      "iterations": 1000, "encryption": self.encryption,
+                      "extra_crypt": self.extra_crypt}
         elif method == "pake_share":
             X = point(base64.b64decode(params["user_share"]))
             Z = self.y * (X + -(self.w0 * self.m))
@@ -104,8 +110,10 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
             if not hmac.compare_digest(base64.b64decode(params["user_confirm"]), hmac.digest(keys[:32], encode(self.Y), "sha256")):
                 return web.json_response({"error_code": -1})
             shared = hkdf(main, b"SharedKey", 32)
-            self.key = hkdf(shared, b"tp-kdf-info-aes128-key", 16, b"tp-kdf-salt-aes128-key")
-            self.iv = hkdf(shared, b"tp-kdf-info-aes128-iv", 12, b"tp-kdf-salt-aes128-iv")
+            label, size = {"aes_128_ccm": ("aes128", 16), "aes_256_ccm": ("aes256", 32),
+                           "chacha20_poly1305": ("chacha20", 32)}[self.encryption]
+            self.key = hkdf(shared, f"tp-kdf-info-{label}-key".encode(), size, f"tp-kdf-salt-{label}-key".encode())
+            self.iv = hkdf(shared, f"tp-kdf-info-{label}-iv".encode(), 12, f"tp-kdf-salt-{label}-iv".encode())
             proof = hmac.digest(keys[32:], encode(X), "sha256")
             result = {"dev_confirm": b64(bytes(32) if self.bad_confirmation else proof),
                       "stok": "fixture-token", "start_seq": 42}
@@ -117,7 +125,7 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         raw = await request.read()
         seq = raw[:4]
         nonce = self.iv[:8] + seq
-        cipher = AESCCM(self.key)
+        cipher = ChaCha20Poly1305(self.key) if self.encryption == "chacha20_poly1305" else AESCCM(self.key)
         self.commands.append(json.loads(cipher.decrypt(nonce, raw[4:], None)))
         if self.smart_mode:
             message = self.commands[-1]
@@ -156,6 +164,38 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.requests), 3)
         self.assertEqual(len(self.commands), 2)
         self.assertNotIn("test-password", json.dumps(self.requests))
+
+    async def test_all_message_ciphers(self):
+        for encryption in ("aes_128_ccm", "aes_256_ccm", "chacha20_poly1305"):
+            with self.subTest(encryption=encryption):
+                self.encryption = encryption
+                transport = self.transport()
+                self.assertEqual((await transport.send('{"method":"get_device_info"}'))["error_code"], 0)
+                await transport.send('{"method":"set_device_info"}')
+        self.assertEqual(len(self.commands), 6)
+
+    async def test_mixed_advertisement_keeps_account_mode(self):
+        self.pake = [0, 2, 3]
+        self.assertEqual((await self.transport().send('{"method":"get_device_info"}'))["error_code"], 0)
+        self.assertEqual(self.requests[1]["passcode_type"], "userpw")
+
+    async def test_explicit_passcode_modes_and_private_storage(self):
+        self.extra_crypt = None
+        for code, mode in ((0, "default_userpw"), (3, "shared_token")):
+            with self.subTest(mode=mode):
+                self.pake = [code]
+                self.passcode_type = mode
+                t = self.transport(passcode_type=mode)
+                self.assertEqual((await t.send('{"method":"get_device_info"}'))["error_code"], 0)
+                restored = self.transport(stored=t.credentials_hash)
+                self.assertEqual((await restored.send('{"method":"get_device_info"}'))["error_code"], 0)
+
+    async def test_no_automatic_fallback_to_setup_mode(self):
+        self.pake = [0]
+        with self.assertRaises(KasaException):
+            await self.transport().send('{"method":"get_device_info"}')
+        self.assertEqual(len(self.requests), 1)
+        self.assertFalse(self.commands)
 
     async def test_backend_exposes_and_controls_native_plug(self):
         self.smart_mode = True
@@ -243,6 +283,20 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
 
 
 class KnownAnswers(unittest.TestCase):
+    def test_salted_sha256_password(self):
+        fixture = {"type": "password_sha_with_salt", "params": {"sha_name": 1, "sha_salt": b64(b"test-salt")}}
+        self.assertEqual(tpap._transform("test-password", fixture),
+                         hashlib.sha256(b"usertest-salttest-password").hexdigest())
+        fixture["params"]["sha_name"] = 2
+        with self.assertRaises(ValueError):
+            tpap._transform("test-password", fixture)
+
+    def test_invalid_cipher_rejected_before_proof(self):
+        for value in ("unknown", [], None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                tpap._proof("test-password", bytes(32), {"cipher_suites": 1, "encryption": value})
+
+
     def test_sha256_shadow(self):
         extra = {"type":"password_shadow","params":{"passwd_id":5,"passwd_salt":"SanLv2iJ5eS/8F85","passwd_rounds":5000}}
         self.assertEqual(tpap._transform("hunter2", extra),

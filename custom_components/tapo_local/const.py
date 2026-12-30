@@ -80,6 +80,7 @@ SUPPORTED_SMART_FAMILIES = {
     "SMART.IPCAMERA",
     "SMART.TAPODOORBELL",
     "SMART.TAPOROBOVAC",
+    "SMART.TAPOCHIME",
 }
 
 SUPPORTED_SMART_DEVICE_TYPES = {
@@ -94,6 +95,9 @@ SUPPORTED_SMART_DEVICE_TYPES = {
     "Camera",
     "Doorbell",
     "Vacuum",
+    "Chime",
+    "Sensor",
+    "Thermostat",
 }
 
 PIR_MODULE = "smartlife.iot.PIR"

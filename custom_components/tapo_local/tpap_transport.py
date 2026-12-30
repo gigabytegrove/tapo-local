@@ -17,7 +17,7 @@ import time
 import aiohttp
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from ecdsa import NIST256p, ellipticcurve
 from kasa.credentials import Credentials
@@ -34,13 +34,33 @@ N = bytes.fromhex("03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa12
 ORDER = NIST256p.order
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,128}\Z")
 PREFIX = "tpap:"
+# Explicitly negotiated algorithms; suite 1 remains P-256/SHA-256.
+CIPHERS = {
+    "aes_128_ccm": ("aes128", 16, AESCCM),
+    "aes_256_ccm": ("aes256", 32, AESCCM),
+    "chacha20_poly1305": ("chacha20", 32, ChaCha20Poly1305),
+}
+PASSCODE_TYPES = {"default_userpw": 0, "userpw": 2, "shared_token": 3}
 
 
-def encode_auth(credentials: Credentials, fingerprint: str | None = None) -> str:
+def advertised_passcodes(raw: object, *, port: int, https: bool) -> set[int]:
+    """Accept only explicitly advertised, recognized non-DAC modes."""
+    if (not isinstance(raw, dict) or type(raw.get("tls", 0)) is not int
+            or raw.get("tls", 0) not in ((1, 2) if https else (0,))
+            or type(raw.get("port")) is not int or raw["port"] != port
+            or type(raw.get("dac", 0)) is not int or raw.get("dac", 0) != 0
+            or not isinstance(raw.get("pake"), list)
+            or any(type(value) is not int for value in raw["pake"])):
+        return set()
+    return set(raw["pake"]) & set(PASSCODE_TYPES.values())
+
+
+
+def encode_auth(credentials: Credentials, fingerprint: str | None = None, passcode_type: str = "userpw") -> str:
     # This is reversible authorization material, not a password hash.
     # Persist only in the existing private credentials store.
     return PREFIX + base64.b64encode(json.dumps(
-        {"un": credentials.username, "pwd": credentials.password, "fingerprint": fingerprint},
+        {"un": credentials.username, "pwd": credentials.password, "fingerprint": fingerprint, "passcode_type": passcode_type},
         separators=(",", ":"),
     ).encode()).decode()
 
@@ -102,15 +122,29 @@ def _serialize(point) -> bytes:
     )
 
 
-def _transform(password: str, extra: object, camera: bool = False) -> str:
+def _transform(password: str, extra: object, camera: bool = False, *, passcode_type: str = "userpw") -> str:
+    # Setup passcodes and shared tokens must be provided by the authorized user.
+    # They are never inferred from an identifier or tried as a fallback.
+    if extra is None and passcode_type != "userpw":
+        return password
     if extra is None and camera:
         return hashlib.md5(password.encode(), usedforsecurity=False).hexdigest()
-    if not isinstance(extra, dict) or extra.get("type") != "password_shadow":
+    if not isinstance(extra, dict):
         raise ValueError("Unsupported TPAP password transform")
     params = extra.get("params")
     if not isinstance(params, dict):
         raise ValueError("Invalid TPAP password transform")
+    if extra.get("type") == "password_sha_with_salt":
+        name = params.get("sha_name")
+        if type(name) is not int or name not in (0, 1):
+            raise ValueError("Unsupported TPAP salted password name")
+        salt = _unb64(params.get("sha_salt"), 1, 128).decode("utf-8")
+        return hashlib.sha256((("admin" if name == 0 else "user") + salt + password).encode()).hexdigest()
+    if extra.get("type") != "password_shadow":
+        raise ValueError("Unsupported TPAP password transform")
     kind = params.get("passwd_id")
+    if type(kind) is not int:
+        raise ValueError("Invalid TPAP password transform")
     if kind == 2:
         return hashlib.sha1(password.encode(), usedforsecurity=False).hexdigest()
     if kind == 4:
@@ -133,8 +167,8 @@ def _transform(password: str, extra: object, camera: bool = False) -> str:
     raise ValueError("Unsupported TPAP password transform")
 
 
-def _proof(password: str, user_random: bytes, register: dict, camera: bool = False, *, scalar=None):
-    if register.get("cipher_suites") != 1 or register.get("encryption") != "aes_128_ccm":
+def _proof(password: str, user_random: bytes, register: dict, camera: bool = False, *, scalar=None, passcode_type: str = "userpw"):
+    if type(register.get("cipher_suites")) is not int or register["cipher_suites"] != 1 or not isinstance(register.get("encryption"), str) or register["encryption"] not in CIPHERS:
         raise ValueError("Unsupported TPAP cipher suite")
     iters = register.get("iterations")
     if type(iters) is not int or not 1 <= iters <= MAX_ITERATIONS:
@@ -142,7 +176,7 @@ def _proof(password: str, user_random: bytes, register: dict, camera: bool = Fal
     salt = _unb64(register.get("dev_salt"), 1, 128)
     dev_random = _unb64(register.get("dev_random"), 32, 32)
     peer = _point(_unb64(register.get("dev_share"), 33, 65))
-    password = _transform(password, register.get("extra_crypt"), camera)
+    password = _transform(password, register.get("extra_crypt"), camera, passcode_type=passcode_type)
     derived = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iters, 80)
     w0 = int.from_bytes(derived[:40], "big") % ORDER
     w1 = int.from_bytes(derived[40:], "big") % ORDER
@@ -166,11 +200,8 @@ def _proof(password: str, user_random: bytes, register: dict, camera: bool = Fal
 
 
 def validate_announcement(raw: object, *, port: int, https: bool) -> bool:
-    """Never downgrade TLS, or guess unsupported passcode/attestation modes."""
-    return (isinstance(raw, dict) and type(raw.get("tls", 0)) is int
-            and raw.get("tls", 0) in ((1, 2) if https else (0,))
-            and type(raw.get("port")) is int and raw["port"] == port
-            and raw.get("dac", 0) == 0 and isinstance(raw.get("pake"), list) and 2 in raw["pake"] and 0 not in raw["pake"])
+    """Whether the account-password mode is explicitly supported."""
+    return 2 in advertised_passcodes(raw, port=port, https=https)
 
 
 class TpapProtocol(SmartProtocol):
@@ -188,16 +219,20 @@ class TpapCameraProtocol(SmartCamProtocol):
 
 
 class TpapTransport(BaseTransport):
-    """TPAP account-password transport using authenticated CCM messages.
+    """TPAP explicit-credential transport using negotiated authenticated encryption.
 
     Failure after a request is sent is not automatically retried: a write
     may have taken effect. Login failures never cycle credentials.
     """
 
-    def __init__(self, *, config, camera: bool = False, fingerprint: str | None = None):
+    def __init__(self, *, config, camera: bool = False, fingerprint: str | None = None, passcode_type: str | None = None):
         super().__init__(config=config)
         self._credentials = config.credentials or decode_auth(config.credentials_hash)
         self._camera = camera
+        self._passcode_type = passcode_type if passcode_type is not None else _auth_data(config.credentials_hash).get("passcode_type", "userpw")
+        if not isinstance(self._passcode_type, str) or self._passcode_type not in PASSCODE_TYPES:
+            raise ValueError("Unsupported TPAP passcode type")
+        self._cipher_type = "aes_128_ccm"
         self._fingerprint = normalize_fingerprint(fingerprint or _auth_data(config.credentials_hash).get("fingerprint"))
         self._tls = aiohttp.Fingerprint(bytes.fromhex(self._fingerprint)) if self._fingerprint else True
         self._https = bool(config.connection_type.https)
@@ -217,7 +252,7 @@ class TpapTransport(BaseTransport):
 
     @property
     def credentials_hash(self) -> str | None:
-        return encode_auth(self._credentials, self._fingerprint) if self._credentials else None
+        return encode_auth(self._credentials, self._fingerprint, self._passcode_type) if self._credentials else None
 
     async def _post(self, url: URL, body: bytes, content_type: str) -> bytes:
         if self._session is None:
@@ -257,34 +292,36 @@ class TpapTransport(BaseTransport):
             raise KasaException("Invalid TPAP login response") from None
 
     async def _handshake(self):
-        if not self._credentials or not self._credentials.username or not self._credentials.password:
-            raise AuthenticationError("TPAP requires owner account credentials")
+        if (not self._credentials or not self._credentials.password
+                or (self._passcode_type == "userpw" and not self._credentials.username)):
+            raise AuthenticationError("TPAP requires authorized credentials for the selected mode")
         if time.monotonic() < self._blocked_until:
             raise AuthenticationError("TPAP authentication cooldown")
         # The credential-free announcement is authoritative; never send a
         # password proof for a downgraded or unknown authentication mode.
-        if self._https:
+        if self._https and self._camera and self._passcode_type == "userpw":
             # Cameras do not always answer the discovery RPC. The endpoint was
             # selected from explicit TPAP metadata; TLS must authenticate its
             # certificate (system trust or a user-supplied fingerprint).
             discover = {}
         else:
             discover = await self._login({"sub_method": "discover"})
-            if not validate_announcement(discover.get("tpap"), port=self._port, https=False):
+            if PASSCODE_TYPES[self._passcode_type] not in advertised_passcodes(
+                    discover.get("tpap"), port=self._port, https=self._https):
                 raise KasaException("Unsupported TPAP announcement or attestation mode")
         owner = discover.get("owner")
-        if owner and (not isinstance(owner, str) or not hmac.compare_digest(
+        if self._passcode_type == "userpw" and owner and (not isinstance(owner, str) or not hmac.compare_digest(
                 owner.lower(), hashlib.md5(self._credentials.username.encode(), usedforsecurity=False).hexdigest())):
             raise AuthenticationError("TPAP owner account mismatch")
         random = secrets.token_bytes(32)
         reg = await self._login({
             "sub_method": "pake_register", "username": hashlib.md5(b"admin", usedforsecurity=False).hexdigest(),
-            "user_random": _b64(random), "cipher_suites": [1], "encryption": ["aes_128_ccm"],
-            "passcode_type": "userpw",
+            "user_random": _b64(random), "cipher_suites": [1], "encryption": list(CIPHERS),
+            "passcode_type": self._passcode_type,
         }, auth=True)
         try:
             share, confirm, expected, shared = await asyncio.to_thread(
-                _proof, self._credentials.password, random, reg, self._camera)
+                _proof, self._credentials.password, random, reg, self._camera, passcode_type=self._passcode_type)
         except (ValueError, TypeError, ArithmeticError):
             raise KasaException("Invalid or unsupported TPAP registration") from None
         # A failed or lost proof must never be replayed on the same poll.
@@ -300,8 +337,12 @@ class TpapTransport(BaseTransport):
                 raise ValueError
         except (ValueError, TypeError):
             raise AuthenticationError("TPAP device confirmation invalid") from None
-        self._key = _hkdf(shared, b"tp-kdf-info-aes128-key", 16, b"tp-kdf-salt-aes128-key")
-        self._nonce = _hkdf(shared, b"tp-kdf-info-aes128-iv", 12, b"tp-kdf-salt-aes128-iv")
+        self._cipher_type = reg["encryption"]
+        label, key_length, _ = CIPHERS[self._cipher_type]
+        self._key = _hkdf(shared, f"tp-kdf-info-{label}-key".encode(), key_length,
+                          f"tp-kdf-salt-{label}-key".encode())
+        self._nonce = _hkdf(shared, f"tp-kdf-info-{label}-iv".encode(), 12,
+                            f"tp-kdf-salt-{label}-iv".encode())
         self._token, self._seq = token, seq & 0xFFFFFFFF
         self._expiry = time.monotonic() + 23 * 3600
         self._blocked_until = 0.0
@@ -313,7 +354,7 @@ class TpapTransport(BaseTransport):
             seq = self._seq.to_bytes(4, "big")
             self._seq += 1
             nonce = self._nonce[:8] + seq
-            cipher = AESCCM(self._key, tag_length=16)
+            cipher = CIPHERS[self._cipher_type][2](self._key)
             try:
                 raw = await self._post(self._base / f"stok={self._token}" / "ds",
                                        seq + cipher.encrypt(nonce, request.encode(), None),

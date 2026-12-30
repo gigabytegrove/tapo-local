@@ -226,6 +226,7 @@ class KasaLocalDevice:
         password: str | None = None,
         credentials_hash: str | None = None,
         tpap_fingerprint: str | None = None,
+        tpap_passcode_type: str | None = None,
     ) -> None:
         self.host = host
         self.timeout = timeout
@@ -238,6 +239,7 @@ class KasaLocalDevice:
         self.password = password
         self.credentials_hash = credentials_hash
         self.tpap_fingerprint = tpap_fingerprint
+        self.tpap_passcode_type = tpap_passcode_type
         self._device: KasaDevice | None = None
         self._operation_lock = asyncio.Lock()
         self.close_connection_after_poll = False
@@ -376,7 +378,8 @@ class KasaLocalDevice:
                 camera = self.https and self.device_family in {
                     "SMART.IPCAMERA", "SMART.TAPODOORBELL", "SMART.TAPOHUB"
                 }
-                transport = TpapTransport(config=config, camera=camera, fingerprint=self.tpap_fingerprint)
+                transport = TpapTransport(config=config, camera=camera, fingerprint=self.tpap_fingerprint,
+                                          passcode_type=self.tpap_passcode_type)
                 if camera:
                     from kasa.smartcam import SmartCamDevice
                     candidate = SmartCamDevice(config.host, protocol=TpapCameraProtocol(transport=transport))

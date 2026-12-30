@@ -240,7 +240,7 @@ The DLW10 is supported through the shared native DLKLAP backend, including stand
 - Robot vacuums exposing the Clean module can provide native state and supported actions.
 - Energy modules with actual daily statistics can import completed-day kWh totals explicitly into a separate Recorder statistic.
 
-These capabilities have automated coverage but are not yet physically qualified. Button-event remotes requiring live event delivery remain unsupported. TPAP account-password devices using the supported SMART families, cipher suite and authentication mode can be configured locally; model and firmware qualification is pending. See [TPAP setup](docs/TPAP.md).
+These capabilities have automated coverage but are not yet physically qualified. Button-event remotes requiring live event delivery remain unsupported. TPAP devices using the supported SMART families and P-256/SHA-256 suite can be configured with account credentials or explicitly supplied device setup passcodes/shared tokens when advertised; model and firmware qualification is pending. Chime, sensor and thermostat types can be admitted by the existing capability layer; only actual features are exposed. See [TPAP setup](docs/TPAP.md).
 
 ## Firmware and hardware revisions
 

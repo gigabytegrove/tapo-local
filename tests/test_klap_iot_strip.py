@@ -75,6 +75,7 @@ class DiscoveryClassificationTests(unittest.TestCase):
             "SMART.TAPOSWITCH",
             "SMART.KASAHUB",
             "SMART.TAPOHUB",
+            "SMART.TAPOCHIME",
         ):
             with self.subTest(family=family):
                 self.assertEqual(
@@ -87,6 +88,12 @@ class DiscoveryClassificationTests(unittest.TestCase):
         self.assertEqual(self.result(family="IOT.SMARTPLUGSWITCH", encryption="TPAP"), "unsupported_tpap")
         packet = {"device_type": "SMART.TAPOPLUG", "tpap": {"tls": 0, "port": 80, "pake": [2], "dac": 0}}
         self.assertEqual(discovery.classify_discovery(packet), "supported")
+        for modes in ([0], [3], [0, 2], [0, 2, 3]):
+            packet["tpap"]["pake"] = modes
+            self.assertEqual(discovery.classify_discovery(packet), "supported")
+        packet["tpap"]["pake"] = [True, 2]
+        self.assertEqual(discovery.classify_discovery(packet), "unsupported_tpap")
+        packet["tpap"]["pake"] = [2]
         packet["tpap"]["dac"] = 1
         self.assertEqual(discovery.classify_discovery(packet), "unsupported_tpap")
 

@@ -114,6 +114,11 @@ SMART_CREDENTIALS_SCHEMA = vol.Schema(
         vol.Required(CONF_USERNAME): cv.string,
         vol.Required(CONF_PASSWORD): cv.string,
         vol.Optional("tpap_fingerprint", default=""): cv.string,
+        vol.Optional("tpap_passcode_type", default="userpw"): vol.In({
+            "userpw": "Account password",
+            "default_userpw": "Device setup passcode",
+            "shared_token": "Shared authorization token",
+        }),
     }
 )
 DL100_RETRY_SCHEMA = vol.Schema({})
@@ -623,7 +628,8 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 http_port=pending.get("http_port"),
                 username=user_input[CONF_USERNAME],
                 password=user_input[CONF_PASSWORD],
-                **({"tpap_fingerprint": user_input.get("tpap_fingerprint")} if pending["encryption_type"] == "TPAP" else {}),
+                **({"tpap_fingerprint": user_input.get("tpap_fingerprint"),
+                    "tpap_passcode_type": user_input.get("tpap_passcode_type", "userpw")} if pending["encryption_type"] == "TPAP" else {}),
             )
 
             try:
@@ -798,7 +804,8 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     **connection,
                     username=str(user_input[CONF_USERNAME]).strip(),
                     password=user_input[CONF_PASSWORD],
-                    **({"tpap_fingerprint": user_input.get("tpap_fingerprint")} if connection["encryption_type"] == "TPAP" else {}),
+                    **({"tpap_fingerprint": user_input.get("tpap_fingerprint"),
+                    "tpap_passcode_type": user_input.get("tpap_passcode_type", "userpw")} if connection["encryption_type"] == "TPAP" else {}),
                 )
                 try:
                     info = await backend.async_probe()
