@@ -49,9 +49,12 @@
       },
       "discovered": {
         "title": "Devices found on the network",
-        "description": "Choose a device to add. {already_configured} previously configured Tapo Local device(s) were found and hidden. No existing entries will be changed.",
+        "description": "Found {new_devices} new device(s); {matching_devices} match the filter. {already_configured} configured device(s) are excluded. Select one device or up to 32 for bulk setup.",
         "data": {
-          "discovered_host": "Discovered device"
+          "discovered_host": "Discovered device",
+          "batch_hosts": "Devices to add in bulk",
+          "discovery_filter": "Filter by name, model, address, type or transport",
+          "apply_discovery_filter": "Apply filter (do not add yet)"
         }
       },
       "dl100_choose": {
@@ -76,6 +79,14 @@
           "password": "TP-Link account password",
           "tpap_fingerprint": "TPAP TLS certificate SHA-256 fingerprint (optional)",
           "tpap_passcode_type": "TPAP authentication type (enter the authorized secret in Password)"
+        }
+      },
+      "batch_credentials": {
+        "title": "Add selected devices",
+        "description": "Add {count} device(s) sequentially. Optionally enter your TP-Link account once for compatible AES/KLAP devices. Locks and TPAP devices will use their own setup forms when authorization is required. Credentials are never saved for reuse.",
+        "data": {
+          "username": "TP-Link account (optional)",
+          "password": "TP-Link account password (optional)"
         }
       }
     },
@@ -107,7 +118,9 @@
       "calibration_read_failed": "The observed bolt state was not consistent. Check its physical position and retry, or skip calibration.",
       "unsupported_transport": "The device is reachable and its family is supported, but it does not currently offer a local protocol Tapo Local can use. Its legacy interface (TCP 9999) did not answer and it did not advertise KLAP or AES. Restart the device and try again; if this continues, include this message in a bug report.",
       "unsupported_tpap": "This device advertises a TPAP mode that Tapo Local cannot securely authenticate yet. Report the model and firmware; no password proof was sent.",
-      "invalid_tpap_fingerprint": "Enter a verified 64-digit hexadecimal SHA-256 certificate fingerprint, or leave blank to use normal certificate validation."
+      "invalid_tpap_fingerprint": "Enter a verified 64-digit hexadecimal SHA-256 certificate fingerprint, or leave blank to use normal certificate validation.",
+      "invalid_batch_selection": "Select up to 32 discovered devices, or choose one device, not both.",
+      "batch_credentials_incomplete": "Enter both account fields or leave both blank."
     },
     "abort": {
       "already_configured": "This Tapo/Kasa device is already added. Open the existing integration entry to manage or reconfigure it; adding a second entry can invalidate the Tapo lock session.",
@@ -120,10 +133,13 @@
       "reauth_successful": "The device connection was updated.",
       "reconfigure_successful": "The device connection was updated.",
       "already_in_progress": "Setup for this device is already in progress.",
-      "lock_recovery_hint_saved": "A possible new lock address was recorded. Tapo Local will verify it using the existing session if polling fails."
+      "lock_recovery_hint_saved": "A possible new lock address was recorded. Tapo Local will verify it using the existing session if polling fails.",
+      "batch_complete": "Bulk setup finished: {added} added, {pending} awaiting setup, {skipped} skipped. Complete pending setups in Devices & services.",
+      "batch_failed": "Bulk setup stopped. Review existing entries and pending setups before retrying."
     },
     "progress": {
-      "scanning": "Scanning the requested network for Tapo/Kasa devices"
+      "scanning": "Scanning the requested network for Tapo/Kasa devices",
+      "adding_devices": "Adding selected devices"
     }
   },
   "options": {
@@ -132,25 +148,49 @@
         "title": "Tapo Local options",
         "data": {
           "poll_interval": "Polling interval (10–300 seconds)",
-          "close_connection_after_poll": "Recycle legacy PIR connection after polling (experimental)",
-          "auto_recovery": "Automatically recover lock IP address (experimental)",
-          "recovery_network": "Recovery network (optional private /24 or smaller CIDR)",
-          "calibrate_lock_status": "Calibrate or recalibrate lock status",
           "lock_history_interval": "Lock access history interval (10–3600 seconds)",
           "camera_username": "Local camera account username",
           "camera_password": "Local camera account password",
-          "camera_clear_credentials": "Remove saved local camera account"
+          "camera_clear_credentials": "Remove saved local camera account",
+          "polling_preset": "Polling preset",
+          "reset_preferences": "Restore default integration preferences",
+          "copy_preferences_from": "Copy settings from a matching device",
+          "visible_optional_entities": "Visible configuration and diagnostic entities",
+          "maintenance_action": "Maintenance action",
+          "confirm_restart": "Confirm device restart"
         },
         "data_description": {
           "poll_interval": "Set the per-device scheduled refresh interval. All scheduled and requested state refreshes are rate-limited to at least 10 seconds between polls.",
-          "close_connection_after_poll": "Close the legacy XOR TCP socket after each successful poll. Off by default; may worsen reliability and is not a confirmed firmware fix.",
-          "auto_recovery": "After connection failures, search a bounded network for the same verified lock. On by default unless previously disabled. Matching DHCP hints do not require a scan.",
-          "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller.",
-          "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. Completing calibration enables normal lock and unlock control.",
           "lock_history_interval": "Default 120 seconds. History reads run within a normal state poll when due; shorter values do not add independent polls. Unsupported or failed reads back off at least 600 seconds.",
           "camera_username": "Use the camera account configured in the Tapo app, not the TP-Link owner account. Leave both fields blank to keep the current account.",
           "camera_password": "Saved privately; never displayed again.",
-          "camera_clear_credentials": "Removes the saved streaming account and live-view entity availability."
+          "camera_clear_credentials": "Removes the saved streaming account and live-view entity availability.",
+          "polling_preset": "Presets override the entered interval. Custom uses the exact interval selected. The minimum is always 10 seconds.",
+          "reset_preferences": "Resets polling, history, recovery and PIR preferences. Does not remove credentials, calibration, entities or registry preferences.",
+          "copy_preferences_from": "Copies polling and applicable history or PIR preferences only. No credentials, calibration, addresses, or recovery network are copied.",
+          "visible_optional_entities": "Hide or show optional entities in Home Assistant without deleting or disabling them. Use the entity registry to enable disabled entities.",
+          "maintenance_action": "Test connection, start a temporary troubleshooting trace, or perform a supported restart without saving other edits.",
+          "confirm_restart": "Required for a restart from this form. Existing automations using restart buttons are unaffected."
+        },
+        "description": "Manage local communication, optional entities and maintenance. Reset, copy and maintenance actions are applied separately from other form edits.",
+        "sections": {
+          "advanced": {
+            "name": "Advanced settings",
+            "data": {
+              "failure_backoff": "Adaptive failure backoff",
+              "close_connection_after_poll": "Recycle legacy PIR connection after polling (experimental)",
+              "calibrate_lock_status": "Calibrate or recalibrate lock status",
+              "auto_recovery": "Automatically recover lock IP address (experimental)",
+              "recovery_network": "Recovery network (optional private /24 or smaller CIDR)"
+            },
+            "data_description": {
+              "failure_backoff": "When enabled, increase the quiet period after communication failures up to 300 seconds.",
+              "close_connection_after_poll": "Close the legacy XOR TCP socket after each successful poll. Off by default; may worsen reliability and is not a confirmed firmware fix.",
+              "calibrate_lock_status": "Confirm the physical bolt positions using local status readings. Completing calibration enables normal lock and unlock control.",
+              "auto_recovery": "After connection failures, search a bounded network for the same verified lock. On by default unless previously disabled. Matching DHCP hints do not require a scan.",
+              "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller."
+            }
+          }
         }
       },
       "calibrate_lock_status": {
@@ -168,13 +208,81 @@
       "calibration_confirmation": "Confirm the physical bolt position before continuing.",
       "calibration_read_failed": "The lock did not report a consistent expected position. Check the physical bolt and retry.",
       "invalid_history_interval": "Enter a whole number from 10 to 3600 seconds.",
-      "camera_credentials_incomplete": "Enter both local camera account fields, or select removal without entering credentials."
+      "camera_credentials_incomplete": "Enter both local camera account fields, or select removal without entering credentials.",
+      "conflicting_preferences": "Choose only one reset, copy, or maintenance action. Do not combine with credential changes or calibration.",
+      "invalid_preferences_source": "The source device is no longer compatible.",
+      "invalid_selection": "An entity is no longer available for this configuration entry.",
+      "restart_confirmation": "Confirm the restart before continuing."
+    },
+    "abort": {
+      "maintenance_success": "Local communication test succeeded.",
+      "maintenance_failed": "The device did not respond successfully. A restart, if requested, was not automatically repeated.",
+      "trace_started": "Troubleshooting trace enabled for 15 minutes. Download diagnostics before it expires."
     }
   },
   "issues": {
     "python_kasa_dependency": {
       "title": "Tapo Local could not prepare its runtime dependencies",
       "description": "Tapo Local requires {requirement}. Home Assistant was unable to leave that runtime in a working state. {detail}"
+    },
+    "persistent_connection_failure": {
+      "title": "Tapo Local cannot communicate with {device}",
+      "description": "Five consecutive local polls failed or returned stale state. Check the device power, Wi-Fi, address and local network access. Use Reconfigure or complete any authorization prompt as appropriate. This repair clears after successful communication."
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "lock": "Lock access: locked",
+      "unlock": "Lock access: unlocked",
+      "access_failed": "Lock access: failed attempt",
+      "access": "Lock access: access activity",
+      "alarm": "Lock access: alarm",
+      "doorbell_ring": "Lock access: doorbell rang"
+    }
+  },
+  "selector": {
+    "polling_preset": {
+      "options": {
+        "custom": "Custom interval",
+        "responsive": "Responsive (10 seconds)",
+        "balanced": "Balanced (30 seconds)",
+        "battery_saver": "Battery Saver (120 seconds)"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "none": "None",
+        "test_connection": "Test connection",
+        "restart": "Restart device",
+        "start_trace": "Start troubleshooting trace (15 minutes)"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "test_connection": {
+        "name": "Test connection"
+      }
+    },
+    "sensor": {
+      "poll_outcome": {
+        "name": "Connection status"
+      },
+      "poll_last_success": {
+        "name": "Last successful poll"
+      },
+      "poll_last_duration_ms": {
+        "name": "Poll duration"
+      },
+      "poll_consecutive_failures": {
+        "name": "Consecutive failed polls"
+      },
+      "poll_last_recovery_result": {
+        "name": "Last address recovery"
+      },
+      "connection_protocol": {
+        "name": "Connection protocol"
+      }
     }
   }
 }

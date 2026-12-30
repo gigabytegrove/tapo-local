@@ -546,50 +546,153 @@ class TPLinkLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Let the user select a discovered device before normal verification."""
+        """Filter, select one, or explicitly queue a bounded group of devices."""
         if not self._discovered:
             return self.async_show_form(
-                step_id="user",
-                data_schema=USER_SCHEMA,
+                step_id="user", data_schema=USER_SCHEMA,
                 errors={"base": self._scan_error or "no_devices_found"},
             )
+        labels = {
+            addr: self._discovery_label(item)
+            for addr, item in sorted(self._discovered.items(), key=lambda pair: (
+                pair[1].get("device_type", ""), pair[1]["model"], pair[0]
+            ))
+        }
+        errors = {}
+        query = str((user_input or {}).get("discovery_filter", "")).strip().casefold()[:100]
+        filtered = {addr: label for addr, label in labels.items() if query in label.casefold()}
         if user_input is not None:
             host = str(user_input.get(CONF_DISCOVERED_HOST) or "")
-            if host not in self._discovered:
-                return self.async_show_form(
-                    step_id="discovered",
-                    data_schema=vol.Schema({
-                        vol.Required(CONF_DISCOVERED_HOST): vol.In({
-                            addr: self._discovery_label(item)
-                            for addr, item in self._discovered.items()
-                        })
-                    }),
-                    errors={CONF_DISCOVERED_HOST: "invalid_selection"},
-                    description_placeholders={
-                        "already_configured": str(self._configured_on_scan),
-                    },
-                )
-            # All devices enter the existing, authenticated local setup flow.
-            return await self.async_step_user({CONF_HOST: host})
+            batch = user_input.get("batch_hosts", [])
+            if user_input.get("apply_discovery_filter"):
+                pass
+            elif batch:
+                if (host or not isinstance(batch, list) or len(batch) > 32
+                        or any(not isinstance(addr, str) or addr not in filtered for addr in batch)):
+                    errors["base"] = "invalid_batch_selection"
+                else:
+                    self._batch_hosts = list(dict.fromkeys(batch))
+                    return await self.async_step_batch_credentials()
+            elif host not in filtered:
+                errors[CONF_DISCOVERED_HOST] = "invalid_selection"
+            else:
+                return await self.async_step_user({CONF_HOST: host})
         return self.async_show_form(
             step_id="discovered",
             data_schema=vol.Schema({
-                vol.Required(CONF_DISCOVERED_HOST): vol.In({
-                    addr: self._discovery_label(item)
-                    for addr, item in self._discovered.items()
-                })
+                vol.Optional(CONF_DISCOVERED_HOST): vol.In(filtered),
+                vol.Optional("batch_hosts"): cv.multi_select(filtered),
+                vol.Optional("discovery_filter", default=query): cv.string,
+                vol.Optional("apply_discovery_filter", default=False): bool,
             }),
+            errors=errors,
             description_placeholders={
                 "already_configured": str(self._configured_on_scan),
+                "new_devices": str(len(labels)),
+                "matching_devices": str(len(filtered)),
             },
         )
+
+    async def async_step_batch_credentials(self, user_input=None) -> ConfigFlowResult:
+        """Optional account reuse for explicitly selected ordinary SMART devices."""
+        from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+        errors = {}
+        if user_input is not None:
+            username = user_input.get(CONF_USERNAME, "")
+            password = user_input.get(CONF_PASSWORD, "")
+            if bool(username) != bool(password):
+                errors["base"] = "batch_credentials_incomplete"
+            else:
+                self._batch_task = self.hass.async_create_task(
+                    self._async_run_batch(username, password)
+                )
+                return await self.async_step_batch_progress()
+        return self.async_show_form(
+            step_id="batch_credentials", errors=errors,
+            data_schema=vol.Schema({
+                vol.Optional(CONF_USERNAME): TextSelector(),
+                vol.Optional(CONF_PASSWORD): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            }),
+            description_placeholders={"count": str(len(self._batch_hosts))},
+        )
+
+    async def _async_run_batch(self, username, password):
+        """Use transient credentials only inside the explicitly requested task."""
+        counts = {"added": 0, "pending": 0, "skipped": 0}
+        manager = self.hass.config_entries.flow
+        for index, host in enumerate(self._batch_hosts):
+            self.async_update_progress(index / len(self._batch_hosts))
+            item = self._discovered[host]
+            if any(entry.data.get(CONF_HOST) == host or (
+                item.get("device_id") and entry.unique_id == item["device_id"]
+            ) for entry in self._async_current_entries()):
+                counts["skipped"] += 1
+                continue
+            if any(flow["context"].get("batch_host") == host
+                   for flow in manager.async_progress_by_handler(DOMAIN)):
+                counts["skipped"] += 1
+                continue
+            result = await manager.async_init(DOMAIN, context={
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "batch_host": host,
+                "title_placeholders": {"name": self._discovery_label(item)},
+            }, data={CONF_HOST: host})
+            # Locks require individual owner authorization and identity selection.
+            # TPAP may require a device-specific certificate pin or passcode.
+            if (username and password and result.get("step_id") == "smart_credentials"
+                    and item.get("transport") in {"AES", "KLAP"}
+                    and any(flow["flow_id"] == result["flow_id"]
+                            and flow["context"].get("batch_account_password") is True
+                            for flow in manager.async_progress_by_handler(DOMAIN))):
+                result = await manager.async_configure(result["flow_id"], {
+                    CONF_USERNAME: username, CONF_PASSWORD: password,
+                })
+            if result["type"] == "create_entry":
+                counts["added"] += 1
+            elif result["type"] == "abort":
+                counts["skipped"] += 1
+            else:
+                counts["pending"] += 1
+        self._batch_hosts = []
+        return counts
+
+    async def async_step_batch_progress(self, user_input=None):
+        if not self._batch_task.done():
+            return self.async_show_progress(
+                step_id="batch_progress", progress_action="adding_devices",
+                progress_task=self._batch_task,
+            )
+        try:
+            self._batch_counts = self._batch_task.result()
+        except Exception:
+            _LOGGER.warning("Bulk Tapo setup stopped; review already created entries and pending flows")
+            self._batch_counts = None
+        finally:
+            self._batch_task = None
+        return self.async_show_progress_done(next_step_id="batch_summary")
+
+    async def async_step_batch_summary(self, user_input=None):
+        if self._batch_counts is None:
+            return self.async_abort(reason="batch_failed")
+        return self.async_abort(reason="batch_complete", description_placeholders={
+            key: str(value) for key, value in self._batch_counts.items()
+        })
+
+    async def async_step_integration_discovery(self, discovery_info) -> ConfigFlowResult:
+        """Run normal verified onboarding for each explicitly queued host."""
+        result = await self.async_step_user({CONF_HOST: discovery_info[CONF_HOST]})
+        if result.get("step_id") == "smart_credentials" and self._pending_smart:
+            self.context["batch_account_password"] = self._pending_smart.get("encryption_type") in {"AES", "KLAP"}
+        return result
 
     @staticmethod
     def _discovery_label(item: dict[str, str]) -> str:
         """Keep device-originated text short and safe for config-flow labels."""
         name = "".join(ch for ch in item["alias"] if ch.isprintable())[:48]
         model = "".join(ch for ch in item["model"] if ch.isprintable())[:24]
-        return f"{name} ({model}) — {item['host']}"
+        kind = "".join(ch for ch in item.get("device_type", "") if ch.isprintable())[:32]
+        transport = item.get("transport", "")
+        return f"{name} ({model}) — {item['host']} · {kind} · {transport}".rstrip(" ·")
 
     async def async_step_smart_credentials(
         self,
@@ -1836,14 +1939,94 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         can_stream = not is_lock and self.config_entry.data.get(CONF_DEVICE_FAMILY) in {
             "SMART.IPCAMERA", "SMART.TAPODOORBELL"
         }
+        from .preferences import compatible_entries, copy_preferences, reset_preferences, preset_interval
+        from homeassistant.helpers import entity_registry as er
+        from homeassistant.const import EntityCategory
+
         default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
+        sources = {
+            other.entry_id: other
+            for other in self.hass.config_entries.async_entries(DOMAIN)
+            if compatible_entries(other, self.config_entry)
+        }
+        registry = er.async_get(self.hass)
+        optional_entities = {
+            item.entity_id: item
+            for item in er.async_entries_for_config_entry(registry, self.config_entry.entry_id)
+            if item.entity_category in (EntityCategory.CONFIG, EntityCategory.DIAGNOSTIC)
+            and item.hidden_by in (None, er.RegistryEntryHider.USER)
+        }
+        maintenance = {"": "None"}
+        if runtime is not None:
+            maintenance["test_connection"] = "Test connection"
+            maintenance["start_trace"] = "Start troubleshooting trace"
+            device = getattr(runtime, "device", None)
+            reboot = getattr(device, "features", {}).get("reboot") if not is_lock else None
+            if reboot is not None:
+                from kasa import Feature
+                if reboot.type == Feature.Type.Action:
+                    maintenance["restart"] = "Restart device"
         errors: dict[str, str] = {}
         if user_input is not None:
             user_input = dict(user_input)
-            if CONF_POLL_INTERVAL in user_input:
+            advanced_values = user_input.pop("advanced", {})
+            if isinstance(advanced_values, dict):
+                user_input.update(advanced_values)
+            action = user_input.pop("maintenance_action", "")
+            if action == "none":
+                action = ""
+            confirmed = user_input.pop("confirm_restart", False)
+            reset = user_input.pop("reset_preferences", False)
+            source_id = user_input.pop("copy_preferences_from", "")
+            preset = user_input.pop("polling_preset", "custom")
+            visible = user_input.pop("visible_optional_entities", None)
+            if action:
+                if (action not in maintenance or reset or source_id
+                        or user_input.get("calibrate_lock_status") or any(
+                            user_input.get(key) for key in (CONF_CAMERA_USERNAME, CONF_CAMERA_PASSWORD, CONF_CAMERA_CLEAR)
+                        )):
+                    errors["base"] = "conflicting_preferences"
+                elif action == "restart" and not confirmed:
+                    errors["base"] = "restart_confirmation"
+                elif action == "start_trace":
+                    runtime.connection_health.start_trace()
+                    return self.async_abort(reason="trace_started")
+                else:
+                    try:
+                        if action == "restart":
+                            if getattr(device, "supports_pir_maintenance", False):
+                                await device.safe_pir_restart(entry_mac(self.config_entry))
+                            else:
+                                await device.set_feature("reboot")
+                        successful = await runtime.async_test_connection()
+                    except Exception:
+                        # Never expose protocol exceptions or replay a restart.
+                        successful = False
+                    return self.async_abort(reason="maintenance_success" if successful else "maintenance_failed")
+            if (reset or source_id) and not errors:
+                # These actions deliberately ignore the displayed editable values.
+                if (reset and source_id) or user_input.get("calibrate_lock_status") or any(
+                    user_input.get(key) for key in (CONF_CAMERA_USERNAME, CONF_CAMERA_PASSWORD, CONF_CAMERA_CLEAR)
+                ):
+                    errors["base"] = "conflicting_preferences"
+                elif reset:
+                    return self.async_create_entry(title="", data=reset_preferences(self.config_entry))
+                elif source_id not in sources:
+                    errors["base"] = "invalid_preferences_source"
+                else:
+                    return self.async_create_entry(title="", data=copy_preferences(
+                        sources[source_id], self.config_entry, can_recycle_pir=can_recycle_pir
+                    ))
+            if visible is not None and (
+                not isinstance(visible, list) or any(
+                    not isinstance(item, str) or item not in optional_entities for item in visible
+                )
+            ):
+                errors["visible_optional_entities"] = "invalid_selection"
+            if CONF_POLL_INTERVAL in user_input or preset != "custom":
                 try:
-                    user_input[CONF_POLL_INTERVAL] = validate_poll_interval(
-                        user_input[CONF_POLL_INTERVAL]
+                    user_input[CONF_POLL_INTERVAL] = preset_interval(
+                        preset, user_input.get(CONF_POLL_INTERVAL, default)
                     )
                 except ValueError:
                     errors[CONF_POLL_INTERVAL] = "invalid_poll_interval"
@@ -1896,7 +2079,7 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     user_input = {
                         **user_input,
                         CONF_RECOVERY_NETWORK: validate_recovery_network(
-                            user_input.get(CONF_RECOVERY_NETWORK, "")
+                            user_input.get(CONF_RECOVERY_NETWORK, saved_options.get(CONF_RECOVERY_NETWORK, ""))
                         ),
                     }
                 except ValueError:
@@ -1916,6 +2099,11 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     user_input["camera_credentials_revision"] = (
                         int(saved_options.get("camera_credentials_revision", 0)) + 1
                     )
+                if visible is not None:
+                    for entity_id, item in optional_entities.items():
+                        hidden = None if entity_id in visible else er.RegistryEntryHider.USER
+                        if item.hidden_by != hidden:
+                            registry.async_update_entity(entity_id, hidden_by=hidden)
                 return self.async_create_entry(
                     title="", data={**saved_options, **user_input}
                 )
@@ -1930,6 +2118,33 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
             ),
         }
+        from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+        fields[vol.Optional("polling_preset", default="custom")] = SelectSelector(SelectSelectorConfig(
+            options=["custom", "responsive", "balanced", "battery_saver"],
+            translation_key="polling_preset", mode=SelectSelectorMode.DROPDOWN,
+        ))
+        if runtime is not None:
+            fields[vol.Optional("maintenance_action", default="none")] = SelectSelector(SelectSelectorConfig(
+                options=["none", *[key for key in maintenance if key]],
+                translation_key="maintenance_action", mode=SelectSelectorMode.DROPDOWN,
+            ))
+            if "restart" in maintenance:
+                fields[vol.Optional("confirm_restart", default=False)] = bool
+        fields[vol.Optional("reset_preferences", default=False)] = bool
+        advanced_fields = {
+            vol.Optional("failure_backoff", default=bool(values.get("failure_backoff", False))): bool
+        }
+        if sources:
+            fields[vol.Optional("copy_preferences_from", default="")] = vol.In({
+                "": "Do not copy", **{key: other.title for key, other in sources.items()}
+            })
+        if optional_entities:
+            fields[vol.Optional("visible_optional_entities", default=[
+                entity_id for entity_id, item in optional_entities.items() if item.hidden_by is None
+            ])] = cv.multi_select({
+                entity_id: item.name or item.original_name or entity_id
+                for entity_id, item in optional_entities.items()
+            })
         if is_lock:
             fields[vol.Required(
                 CONF_LOCK_HISTORY_INTERVAL,
@@ -1945,17 +2160,17 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
             )
             fields[vol.Optional(CONF_CAMERA_CLEAR, default=False)] = bool
         if can_recycle_pir:
-            fields[vol.Optional(
+            advanced_fields[vol.Optional(
                 CONF_CLOSE_CONNECTION_AFTER_POLL,
                 default=bool(values.get(CONF_CLOSE_CONNECTION_AFTER_POLL, False)),
             )] = bool
         if can_calibrate:
-            fields[vol.Optional(
+            advanced_fields[vol.Optional(
                 "calibrate_lock_status", default=False
             )] = bool
 
         if can_recover:
-            fields.update({
+            advanced_fields.update({
                 vol.Required(
                     CONF_AUTO_RECOVERY, default=bool(values.get(CONF_AUTO_RECOVERY, True))
                 ): bool,
@@ -1963,6 +2178,8 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                     CONF_RECOVERY_NETWORK, default=str(values.get(CONF_RECOVERY_NETWORK, ""))
                 ): cv.string,
             })
+        from homeassistant.data_entry_flow import section
+        fields[vol.Optional("advanced")] = section(vol.Schema(advanced_fields), {"collapsed": True})
         return self.async_show_form(
             step_id="init", data_schema=vol.Schema(fields), errors=errors
         )

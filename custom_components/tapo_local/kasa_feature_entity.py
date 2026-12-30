@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from enum import Enum
+from math import isfinite
 from typing import Any
 
 from kasa import Feature
 
 from homeassistant.const import EntityCategory
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -129,5 +131,21 @@ class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
 
     async def async_set_feature(self, value: Any = None) -> None:
         """Write a feature and refresh the coordinator."""
+        feature = self.feature
+        if feature is None:
+            raise HomeAssistantError("This device no longer reports that capability")
+        if feature.type == Feature.Type.Number and (
+            type(value) not in (int, float) or not feature.minimum_value <= value <= feature.maximum_value
+            or not isfinite(value)
+        ):
+            raise HomeAssistantError("Value is outside the device-reported numeric limits")
+        if feature.type == Feature.Type.Choice and value not in (feature.choices or []):
+            raise HomeAssistantError("Choose one of the device-reported options")
+        if feature.type == Feature.Type.Switch and type(value) is not bool:
+            raise HomeAssistantError("Switch state must be on or off")
+        if feature.type == Feature.Type.Action and value is not None:
+            raise HomeAssistantError("This device action takes no value")
+        if feature.type not in (Feature.Type.Number, Feature.Type.Choice, Feature.Type.Switch, Feature.Type.Action):
+            raise HomeAssistantError("This device capability is read-only")
         await self.target.set_feature(self.feature_id, value)
         await self.coordinator.async_request_refresh()

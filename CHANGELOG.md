@@ -4,11 +4,17 @@
 
 ### Added
 
+- Device customization: polling presets, optional failure backoff, compatible-device preference copying, safe preference reset, optional entity visibility, and collapsed advanced settings.
+- Filter and sort discovery by model, name, address, family, or advertised transport; select up to 32 devices for sequential setup with optional AES/KLAP credential reuse and an onboarding summary.
+- Optional gated connection-test button, confirmed restart through Configure where supported, connection protocol and lock recovery diagnostic sensors, and native lock access device triggers.
+- English and Spanish setup, options, error, repair, trigger, and new diagnostic entity translations. Dynamic feature names retain their upstream labels.
+- Optional 15-minute, bounded, in-memory troubleshooting trace captures normal poll timing and outcomes without device payloads or extra network requests.
+- Persistent communication failures create a Home Assistant Repair that clears on recovery. Generic writable controls reject invalid values before communication; public diagnostic downloads use bounded metadata and capability IDs rather than raw device state.
 - Native Home Assistant siren control for devices that expose python-kasa's Alarm module, including supported hubs. Select a supported sound, volume or duration and start or stop it locally.
 - Native climate entities for thermostats that expose the public Thermostat module through a supported hub. Heating, current and target temperature, mode and device-reported limits are available without additional polling.
 - Built-in lighting effects are available directly through supported Light entities. Existing select entities and IDs are retained.
 - Configurable lock access-history interval from 10–3600 seconds (default 120). Reads remain part of the normal state poll; failed history reads back off at least 600 seconds.
-- Cache-only connection health diagnostics and optional disabled-by-default diagnostic sensors for last successful poll, result, duration and consecutive failures. A retained last-known lock state is marked stale in the health data.
+- Cached connection health diagnostics and optional disabled-by-default diagnostic sensors for last successful poll, result, duration and consecutive failures. A retained last-known lock state is marked stale in the health data.
 
 - Native camera live view and cached snapshots for direct-connected devices exposing an RTSP endpoint; configure a separate local camera account through the integration's options. Supported privacy control uses the local Camera module.
 - Native vacuum entities for devices exposing the Clean module, including supported start, pause, return to dock, fan speed and status.

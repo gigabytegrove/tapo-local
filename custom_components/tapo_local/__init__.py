@@ -512,6 +512,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete saved account credentials and sessions with their device."""
+    from homeassistant.helpers import issue_registry as ir
+    ir.async_delete_issue(hass, DOMAIN, f"connection_{entry.entry_id}")
     await lock_store(hass, entry.entry_id).async_remove()
     await kasa_credential_store(hass, entry.entry_id).async_remove()
     if entry.data.get(CONF_ENCRYPTION_TYPE) == "TPAP" and entry.unique_id:

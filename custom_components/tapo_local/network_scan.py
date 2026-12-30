@@ -120,6 +120,10 @@ def _candidate_from_packet(
                 "device_id": str(identity.get("device_id") or identity.get("deviceId") or ""),
                 "device_type": family,
             }
+            scheme = identity.get("mgt_encrypt_schm")
+            advertised = scheme.get("encrypt_type") if isinstance(scheme, dict) else None
+            if advertised in ("AES", "KLAP", "TPAP", "DLKLAP"):
+                candidate["transport"] = advertised
             if family == "SMART.TAPOLOCK" and (mac := normalize_mac(extract_mac(identity))):
                 candidate["mac"] = mac
             return candidate
@@ -146,6 +150,7 @@ def _candidate_from_packet(
                 "alias": str(info.get("alias") or model),
                 "device_id": str(info.get("deviceId") or info.get("device_id") or ""),
                 "device_type": dtype,
+                "transport": "XOR",
             }
     except (UnicodeError, ValueError, TypeError, AttributeError):
         return None

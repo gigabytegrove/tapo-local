@@ -32,7 +32,7 @@ from .const import (
 from .dlklap_backend import DLKLAPConnectionError, DLKLAPSessionError
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
-from .polling import PollGate, normalize_poll_interval, normalize_history_interval
+from .polling import PollGate, normalize_poll_interval, normalize_history_interval, failure_quiet_period
 from .connection_health import ConnectionHealth
 from .const import lock_base_model
 from .lock_access import LockAccessReader, MODELS
@@ -89,6 +89,10 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )) if self.is_lock and lock_base_model(self.model) in MODELS else None
         )
         self.connection_health = ConnectionHealth()
+        self.last_recovery_result = "not_attempted"
+        self._doorbell_probe_result = None
+        self._doorbell_probe_requested = False
+        self._connection_test_task = None
         self.lock_access: dict[str, Any] = {}
         self.session_store: LockSessionStore | None = None
 
@@ -158,7 +162,12 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         # Scheduled, explicit and service-triggered coordinator refreshes all
         # take the same slot, including the first refresh after a reload.
-        async with self._poll_gate.slot():
+        quiet = 10
+        if self.entry.options.get("failure_backoff") is True:
+            quiet = failure_quiet_period(
+                int(self.update_interval.total_seconds()), self.connection_health.consecutive_failures
+            )
+        async with self._poll_gate.slot(quiet):
             started = monotonic()
             outcome = "error"
             try:
@@ -176,6 +185,37 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise
             finally:
                 self.connection_health.record(started, outcome)
+                self._update_connection_issue(outcome)
+
+    def _update_connection_issue(self, outcome):
+        """Surface persistent failures once; clear the repair on successful recovery."""
+        from homeassistant.helpers import issue_registry as ir
+        issue_id = f"connection_{self.entry.entry_id}"
+        if outcome == "success":
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        elif outcome != "cancelled" and self.connection_health.consecutive_failures == 5:
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue_id, is_fixable=False,
+                severity=ir.IssueSeverity.WARNING, translation_key="persistent_connection_failure",
+                translation_placeholders={"device": self.entry.title},
+            )
+
+    async def async_test_connection(self):
+        """Use the normal refresh path, including all timing and identity guards."""
+        if self._connection_test_task is None or self._connection_test_task.done():
+            self._connection_test_task = self.hass.async_create_task(self.async_refresh())
+        await asyncio.shield(self._connection_test_task)
+        return self.connection_health.outcome == "success"
+
+    async def async_request_doorbell_probe(self):
+        """Run an explicitly requested research read within a normal gated poll."""
+        self._doorbell_probe_requested = True
+        self._doorbell_probe_result = None
+        try:
+            await self.async_refresh()
+            return self._doorbell_probe_result
+        finally:
+            self._doorbell_probe_requested = False
 
     async def _async_poll_data(self) -> dict[str, Any]:
         try:
@@ -201,6 +241,7 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._address_recovery.try_recover(self.device)
                 if self._address_recovery is not None else None
             )
+            self.last_recovery_result = "not_verified" if recovered is None else "recovered"
             if recovered is None:
                 _LOGGER.error(
                     "DLKLAP lock %s local connection unavailable; no verified new address",
@@ -226,6 +267,8 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if (isinstance(exc, DLKLAPSessionError) and self._address_recovery is not None
                         and self._address_recovery._recent_hint() is not None):
                     recovered = await self._address_recovery.try_recover(self.device)
+                if recovered is not None:
+                    self.last_recovery_result = "recovered"
                 if recovered is None:
                     _LOGGER.error(
                         "DLKLAP lock %s protocol/session poll failed; device is being "
@@ -259,5 +302,11 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.lock_access_reader is not None:
             self.lock_access = await self.lock_access_reader.async_update(self.device)
             data = {**data, "lock_access": self.lock_access}
+            if getattr(self, "_doorbell_probe_requested", False):
+                self._doorbell_probe_requested = False
+                if (lock_base_model(self.model) == "DL105"
+                        and self.lock_access_reader.source == "native"
+                        and self.lock_access.get("fresh")):
+                    self._doorbell_probe_result = await self.lock_access_reader.async_probe_doorbell(self.device)
         self._last_good_data = deepcopy(data)
         return data

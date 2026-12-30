@@ -4,27 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_ENCRYPTION_TYPE, CONF_TRANSPORT, TRANSPORT_XOR, lock_base_model, safe_raw_lock_status
 from .transport_migration import entry_mac
-
-TO_REDACT = {
-    "deviceId", "device_id", "mac", "mic_mac", "alias",
-    "latitude_i", "longitude_i", "credentials_hash",
-    "username", "password", "cookie", "local_seed",
-    "remote_seed", "lmk", "token", "access_token",
-    "refresh_token", "controlKey", "control_key",
-    "cloud_username", "cloud_password", "terminal_uuid",
-    "accountId", "account_id", "deviceMac", "device_mac",
-    "session", "secret", "authorization", "serial_number",
-    "serialNumber", "lock_identity_mac", "sa_user_id",
-    "email", "nickname", "device_name",
-    # Power strips build each outlet ID from the full device ID.
-    "id",
-}
 
 SAFE_LOCK_FIELDS = (
     "battery_percentage",
@@ -97,11 +81,12 @@ async def async_get_config_entry_diagnostics(
         if (lock_base_model(entry.data.get("model")) == "DL105"
                 and reader is not None and reader.source == "native"
                 and reader.snapshot.get("fresh") and coordinator.lock_status_is_fresh):
-            doorbell_probe = await reader.async_probe_doorbell(device)
+            doorbell_probe = await coordinator.async_request_doorbell_probe()
 
         return {
             "entry": _entry_details(entry),
             "connection_health": coordinator.connection_health.snapshot(),
+            "last_recovery_result": getattr(coordinator, "last_recovery_result", "not_attempted"),
             "poll_interval_seconds": coordinator.update_interval.total_seconds(),
             "lock_history_interval_seconds": reader.interval if reader else None,
             "model": _safe_scalar(entry.data.get("model")),
@@ -136,8 +121,14 @@ async def async_get_config_entry_diagnostics(
         "entry": _entry_details(entry),
         "connection_health": coordinator.connection_health.snapshot(),
         "poll_interval_seconds": coordinator.update_interval.total_seconds(),
-        "state": async_redact_data(
-            coordinator.data or {},
-            TO_REDACT,
+        "metadata": {
+            key: _safe_scalar(coordinator.sysinfo[key])
+            for key in SAFE_LOCK_FIELDS if key in coordinator.sysinfo
+        },
+        "capabilities": sorted(
+            feature_id for feature_id in coordinator.device.features
+            if isinstance(feature_id, str) and feature_id.isascii()
+            and feature_id.replace("_", "").isalnum() and len(feature_id) <= 80
         ),
+        "child_count": len(coordinator.device.children),
     }

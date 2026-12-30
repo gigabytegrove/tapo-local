@@ -220,3 +220,5 @@ After completing calibration, the normal Home Assistant lock entity is available
 See [the qualification guide](docs/DL110_EXPERIMENTAL.md).
 
 For TPAP-enabled firmware on the 0.9.0 development branch, see [TPAP local authentication](docs/TPAP.md).
+
+For polling presets, bulk discovery, device preferences and maintenance, see [Device customization and onboarding](docs/DEVICE_CUSTOMIZATION.md).

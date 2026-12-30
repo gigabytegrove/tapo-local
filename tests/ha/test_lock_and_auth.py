@@ -287,3 +287,27 @@ async def test_owner_inventory_mac_is_registered_only_for_exact_signed_lock(hass
         await hass.async_block_till_done()
         assert lookup.call_count == 1
     assert item.data["mac"] == "a0:b1:c2:d3:e4:f5"
+
+
+async def test_native_lock_access_device_trigger(hass, entry):
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.tapo_local.device_trigger import ACCESS_EVENT, async_get_triggers, async_attach_trigger
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.unique_id)})
+    triggers = await async_get_triggers(hass, device.id)
+    assert {item["type"] for item in triggers} == {"lock", "unlock", "alarm", "access", "access_failed"}
+    config = next(item for item in triggers if item["type"] == "access_failed")
+    calls = []
+    async def action(variables, context=None):
+        calls.append(variables["trigger"]["event"].data)
+    unsubscribe = await async_attach_trigger(hass, config, action, {
+        "trigger_data": {"id": "0", "idx": "0", "alias": None},
+        "variables": {},
+    })
+    try:
+        hass.bus.async_fire(ACCESS_EVENT, {"device_id": "unrelated", "event_type": "access_failed"})
+        hass.bus.async_fire(ACCESS_EVENT, {"device_id": device.id, "event_type": "unlock"})
+        hass.bus.async_fire(ACCESS_EVENT, {"device_id": device.id, "event_type": "access_failed"})
+        await hass.async_block_till_done()
+        assert calls == [{"device_id": device.id, "event_type": "access_failed"}]
+    finally:
+        unsubscribe()

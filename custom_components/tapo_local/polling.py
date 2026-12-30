@@ -63,11 +63,11 @@ class PollGate:
         self._finished_at: float | None = None
 
     @asynccontextmanager
-    async def slot(self):
+    async def slot(self, minimum: int = MIN_POLL_INTERVAL):
         """Wait for the next permitted poll, then exclusively occupy its slot."""
         async with self._lock:
             while self._finished_at is not None:
-                remaining = MIN_POLL_INTERVAL - (self._clock() - self._finished_at)
+                remaining = max(MIN_POLL_INTERVAL, minimum) - (self._clock() - self._finished_at)
                 if remaining <= 0:
                     break
                 await self._sleep(remaining)
@@ -75,3 +75,10 @@ class PollGate:
                 yield
             finally:
                 self._finished_at = self._clock()
+
+
+def failure_quiet_period(interval: int, failures: int) -> int:
+    """Bound automatic failure backoff to five minutes, never below the floor."""
+    if failures <= 0:
+        return MIN_POLL_INTERVAL
+    return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, interval * 2 ** min(failures, 5)))

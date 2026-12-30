@@ -138,3 +138,25 @@ async def test_smartcam_alarm_numeric_volume_and_legacy_choices():
     assert not entity.supported_features & SirenEntityFeature.VOLUME_SET
     with pytest.raises(HomeAssistantError):
         await entity.async_turn_on(volume_level=0.8)
+
+
+async def test_generic_feature_controls_reject_invalid_values_before_network():
+    from custom_components.tapo_local.kasa_feature_entity import TPLinkKasaFeatureEntity
+    from custom_components.tapo_local.number import TPLinkFeatureNumber
+    numeric = feature(10, 5, 20)
+    numeric.name, numeric.icon, numeric.unit = "Timeout", None, "s"
+    choice = feature("low", choices=["low", "high"], feature_type=Feature.Type.Choice)
+    choice.name, choice.icon = "Level", None
+    target = Target({"timeout": numeric, "level": choice})
+    target.set_feature = AsyncMock()
+    coord = coordinator(target)
+    entity = TPLinkFeatureNumber(coord, "timeout")
+    for value in (True, float("nan"), float("inf"), 4, 21):
+        with pytest.raises(HomeAssistantError):
+            await entity.async_set_native_value(value)
+    select = TPLinkKasaFeatureEntity(coord, "level")
+    with pytest.raises(HomeAssistantError):
+        await select.async_set_feature("unknown")
+    target.set_feature.assert_not_called()
+    await entity.async_set_native_value(12)
+    target.set_feature.assert_awaited_once_with("timeout", 12)

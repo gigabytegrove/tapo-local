@@ -25,13 +25,14 @@ async def async_setup_entry(
     """Expose every python-kasa Action feature."""
     coordinator: TPLinkLocalCoordinator = entry.runtime_data
     if coordinator.is_lock:
-        async_add_entities([])
+        async_add_entities([TPLinkTestConnectionButton(coordinator)])
         return
     entities = [
         TPLinkFeatureButton(coordinator, feature_id)
         for feature_id, feature in coordinator.device.features.items()
         if feature.type == Feature.Type.Action
     ]
+    entities.append(TPLinkTestConnectionButton(coordinator))
     if coordinator.device.supports_pir_maintenance:
         entities.append(TPLinkSafePirRestartButton(coordinator))
     for child in coordinator.device.children:
@@ -58,6 +59,10 @@ class TPLinkFeatureButton(TPLinkKasaFeatureEntity, ButtonEntity):
         target=None,
     ) -> None:
         super().__init__(coordinator, feature_id, target=target)
+        if feature_id == "reboot":
+            self._attr_device_class = ButtonDeviceClass.RESTART
+        elif feature_id == "identify":
+            self._attr_device_class = ButtonDeviceClass.IDENTIFY
 
     async def async_press(self) -> None:
         await self.async_set_feature(None)
@@ -78,3 +83,23 @@ class TPLinkSafePirRestartButton(TPLinkLocalEntity, ButtonEntity):
         except TPLinkLocalRuntimeError as exc:
             raise HomeAssistantError(str(exc)) from exc
         await self.coordinator.async_request_refresh()
+
+
+class TPLinkTestConnectionButton(TPLinkLocalEntity, ButtonEntity):
+    """Request one normal gated communication test, even while offline."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:lan-connect"
+    _attr_translation_key = "test_connection"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator, key="test_connection", name=None)
+
+    @property
+    def available(self):
+        return True
+
+    async def async_press(self):
+        if not await self.coordinator.async_test_connection():
+            raise HomeAssistantError("Local communication test failed; check connection status and Repairs.")

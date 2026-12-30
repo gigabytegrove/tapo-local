@@ -47,4 +47,15 @@ class TPLinkLockAccessEvent(TPLinkLocalEntity, EventEntity):
                     "device_timestamp": as_datetime(record["timestamp"]).isoformat(),
                 })
                 self.async_write_ha_state()
+                if getattr(self, "hass", None) is not None:
+                    from homeassistant.helpers import entity_registry as er
+                    from .device_trigger import ACCESS_EVENT
+                    registered = er.async_get(self.hass).async_get(self.entity_id)
+                    if registered is not None and registered.device_id:
+                        # No user names, credential IDs, timestamps or access details
+                        # are copied into the general-purpose device trigger.
+                        self.hass.bus.async_fire(ACCESS_EVENT, {
+                            "device_id": registered.device_id,
+                            "event_type": record["event_type"],
+                        })
         super()._handle_coordinator_update()

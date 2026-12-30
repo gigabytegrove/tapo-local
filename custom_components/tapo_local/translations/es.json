@@ -1,0 +1,288 @@
+{
+  "title": "Tapo Local",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Buscar o añadir un dispositivo local TP-Link/Kasa/Tapo",
+        "description": "Introduce la dirección de un dispositivo para configurarlo manualmente o déjala en blanco para buscar. Deja en blanco la red de búsqueda para explorar automáticamente las redes de las interfaces habilitadas de Home Assistant con sus máscaras CIDR reales. Para una VLAN enrutada, especifica su CIDR, por ejemplo 172.20.0.0/16. La búsqueda puede tardar varios minutos.",
+        "data": {
+          "host": "Dirección IP o nombre de host (en blanco para buscar)",
+          "scan_target": "Red que se va a explorar (CIDR o IPv4 opcional; en blanco = automático)"
+        }
+      },
+      "dl100_session": {
+        "title": "Importar sesión local de cerradura Tapo",
+        "description": "Importación de sesiones antiguas. Si no se puede verificar una sesión LAN cifrada guardada, Tapo Local permite autorizar de nuevo con la cuenta propietaria en lugar de exigir una importación manual."
+      },
+      "smart_credentials": {
+        "title": "Autenticación local del dispositivo",
+        "description": "Este dispositivo utiliza un protocolo local autenticado. Introduce las credenciales de la cuenta TP-Link autorizada para el dispositivo. Tapo Local las utiliza para verificarlo localmente y conserva la autorización en su almacenamiento privado tras la configuración. TPAP guarda el modo de autenticación seleccionado y el secreto autorizado para futuros accesos locales. Selecciona un código de configuración o un token compartido solo si dispones del secreto autorizado para ese dispositivo. Para TPAP con TLS y un certificado privado, introduce una huella SHA-256 verificada de forma independiente.",
+        "data": {
+          "username": "Correo de la cuenta TP-Link",
+          "password": "Contraseña de la cuenta TP-Link",
+          "tpap_fingerprint": "Huella SHA-256 del certificado TLS TPAP (opcional)",
+          "tpap_passcode_type": "Tipo de autenticación TPAP (introduce el secreto autorizado en Contraseña)"
+        }
+      },
+      "dl100_credentials": {
+        "title": "La sesión de la cerradura Tapo requiere autorización",
+        "description": "Las cerraduras DLKLAP requieren la cuenta propietaria de Tapo para autorizar una sesión local cifrada. Tapo Local guarda las credenciales de forma privada para renovar la sesión si es necesario. Las consultas de estado y las órdenes de bloqueo y desbloqueo se realizan en la red local. DL105 y DL110 permiten el control normal tras la calibración.",
+        "data": {
+          "username": "Correo de la cuenta propietaria TP-Link/Tapo",
+          "password": "Contraseña de la cuenta propietaria TP-Link/Tapo"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar o reparar la conexión del dispositivo",
+        "description": "Introduce la nueva dirección IP o nombre de host. Tapo Local verifica la identidad del dispositivo y conserva la entrada y las entidades existentes. Si un dispositivo Kasa antiguo ya no admite el control local anterior, introduce su dirección actual para cambiar al control local autenticado (KLAP). Si una cerradura Tapo compatible rechaza su sesión guardada, se intentará renovarla con las credenciales propietarias previamente autorizadas, lo que puede requerir un breve contacto con los servicios de TP-Link.",
+        "data": {
+          "host": "Nueva dirección IP o nombre de host"
+        }
+      },
+      "reconfigure_dl100_credentials": {
+        "title": "Autorizar de nuevo la cerradura Tapo",
+        "description": "La sesión LAN guardada ha sido rechazada o no existe. Introduce las credenciales propietarias TP-Link/Tapo autorizadas para esta cerradura para obtener una nueva sesión LAN cifrada. La verificación de la cuenta puede utilizar brevemente los servicios de TP-Link. Si falla la autorización o la verificación local, no se modifican la IP actual ni la sesión guardada.",
+        "data": {
+          "username": "Correo de la cuenta propietaria TP-Link/Tapo",
+          "password": "Contraseña de la cuenta propietaria TP-Link/Tapo"
+        }
+      },
+      "discovered": {
+        "title": "Dispositivos encontrados en la red",
+        "description": "Se encontraron {new_devices} dispositivos nuevos; {matching_devices} coinciden con el filtro. Se excluyen {already_configured} dispositivos ya configurados. Selecciona un dispositivo o hasta 32 para configurarlos en grupo.",
+        "data": {
+          "discovered_host": "Dispositivo encontrado",
+          "batch_hosts": "Dispositivos para añadir en grupo",
+          "discovery_filter": "Filtrar por nombre, modelo, dirección, tipo o transporte",
+          "apply_discovery_filter": "Aplicar filtro (sin añadir todavía)"
+        }
+      },
+      "dl100_choose": {
+        "title": "Seleccionar la cerradura Tapo correcta",
+        "description": "Una cuenta Tapo puede tener varias cerraduras compatibles. Confirma cuál de las cerraduras de la cuenta propietaria está físicamente accesible en {host} antes de solicitar una clave de control. Se omiten las ya configuradas. Una elección incorrecta hará fallar la autorización; no se modificará ninguna entrada existente.",
+        "data": {
+          "dl100_cloud_device": "Cerradura de la cuenta Tapo"
+        }
+      },
+      "initial_lock_calibration": {
+        "title": "Calibración experimental de cerradura (solo pruebas)",
+        "description": "Paso {step} de 3. Mantén la puerta abierta. Mueve manualmente el cerrojo a {position} y espera a que se detenga. Confirma para leer el estado local. Durante la calibración no se envía ninguna orden de bloqueo o desbloqueo.",
+        "data": {
+          "action": "Acción de calibración"
+        }
+      },
+      "update_transport": {
+        "title": "Actualizar la conexión local",
+        "description": "{device} en {host} ya no admite el protocolo local anterior y exige control local autenticado (KLAP o TPAP). Introduce las credenciales TP-Link autorizadas. Tapo Local comprueba que es el mismo dispositivo y actualiza la entrada existente sin alterar entidades, historial ni automatizaciones. La autorización se conserva en almacenamiento privado. TPAP guarda el modo y el secreto autorizados para futuros accesos locales. Selecciona un código de configuración o token compartido solo si dispones del secreto autorizado para ese dispositivo.",
+        "data": {
+          "username": "Correo de la cuenta TP-Link",
+          "password": "Contraseña de la cuenta TP-Link",
+          "tpap_fingerprint": "Huella SHA-256 del certificado TLS TPAP (opcional)",
+          "tpap_passcode_type": "Tipo de autenticación TPAP (introduce el secreto autorizado en Contraseña)"
+        }
+      },
+      "batch_credentials": {
+        "title": "Añadir dispositivos seleccionados",
+        "description": "Añade {count} dispositivos de forma secuencial. Puedes introducir una vez tu cuenta TP-Link para dispositivos AES/KLAP compatibles. Las cerraduras y los dispositivos TPAP usarán sus propios formularios si necesitan autorización. Las credenciales no se conservan para reutilizarlas.",
+        "data": {
+          "username": "Cuenta TP-Link (opcional)",
+          "password": "Contraseña de la cuenta TP-Link (opcional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se pudo conectar al dispositivo mediante su protocolo local.",
+      "dependency_unavailable": "Tapo Local no pudo preparar el entorno de control local necesario. No se intentó enviar órdenes. Consulta Ajustes > Sistema > Reparaciones y el registro de Home Assistant para conocer el error de dependencia.",
+      "dl100_session_missing": "No se encontró una sesión guardada utilizable. Autoriza de nuevo la cerradura con su cuenta propietaria para establecer una sesión LAN cifrada.",
+      "dl100_session_invalid": "El archivo de importación existe, pero no contiene una sesión DLKLAP guardada válida.",
+      "dl100_session_rejected": "La cerradura rechazó la sesión LAN cifrada guardada o devolvió una respuesta local inesperada. Comprueba que esté activa y accesible; vuelve a intentarlo o autoriza de nuevo la sesión. No se modificó la dirección existente.",
+      "unsupported_device": "El dispositivo respondió localmente, pero esta versión de Tapo Local no admite su familia.",
+      "unknown": "Error inesperado.",
+      "invalid_auth": "El dispositivo rechazó las credenciales introducidas.",
+      "credentials_hash_unavailable": "El dispositivo se autenticó localmente, pero python-kasa no proporcionó un hash de credenciales reutilizable. Tapo Local no guardará la contraseña en texto claro.",
+      "dl100_auth_failed": "La autorización de la cerradura falló en un paso no identificado. Consulta el registro de Home Assistant para conocer la fase exacta; la configuración existente no se modificó.",
+      "invalid_host": "Introduce una dirección IP o nombre de host válido, sin URL, puerto ni ruta.",
+      "device_identity_unavailable": "El dispositivo no proporcionó una identidad estable (MAC o ID), por lo que Tapo Local no puede confirmar qué dispositivo físico es. No se modificó nada.",
+      "wrong_device": "Respondió otro dispositivo en esa dirección. No se modificó la dirección IP existente.",
+      "invalid_scan_target": "Introduce una dirección IPv4 RFC1918 o un CIDR de /16 a /32 (por ejemplo 172.20.0.0/16), o 255.255.255.255. Las redes más amplias y públicas están bloqueadas.",
+      "scan_failed": "La búsqueda de red falló. Comprueba la red de Home Assistant e intenta configurar la IP manualmente.",
+      "no_devices_found": "No respondieron dispositivos Tapo sin configurar. El modo automático utiliza los CIDR de las interfaces habilitadas de Home Assistant. Para VLAN enrutadas como 172.20.0.0/16, especifica el CIDR. También se comprueban los interruptores Kasa antiguos mediante TCP 9999.",
+      "invalid_selection": "Selecciona un dispositivo de los resultados actuales.",
+      "dl100_cloud_login_failed": "No se pudo iniciar sesión en la cuenta propietaria de la cerradura. Comprueba las credenciales, la disponibilidad de la nube TP-Link y los requisitos de verificación de la cuenta. Consulta el registro de Home Assistant.",
+      "dl100_cloud_device_failed": "No se pudieron obtener o identificar las cerraduras compatibles de esta cuenta. Comprueba la cuenta propietaria y el registro de Home Assistant. No se inició ninguna sesión nueva.",
+      "dl100_control_key_failed": "Falló la solicitud de clave de control. Consulta el código de error en el registro. Si tienes varias cerraduras, repite la configuración y elige la que corresponde a esta IP.",
+      "dl100_local_handshake_failed": "Falló el intercambio local cifrado de la cerradura. Comprueba que esté activa y accesible por TCP 80; el registro identifica el intercambio fallido.",
+      "dl100_control_key_account_mismatch": "Clave de control rechazada (15033). TP-Link indica una discrepancia en la cuenta propietaria o el desafío de autenticación. Utiliza la cuenta propietaria original, no una cuenta compartida. Si ya existe en Tapo Local, conserva su sesión y usa Reconfigurar en lugar de añadirla otra vez.",
+      "dl100_no_unconfigured_locks": "Esta cuenta propietaria no tiene cerraduras compatibles sin configurar. Se excluyen las existentes; utiliza sus entradas actuales.",
+      "experimental_identity_unverified": "No se pudo identificar de forma inequívoca la cerradura experimental en la cuenta propietaria mediante su ID o MAC. No se inició ninguna sesión.",
+      "calibration_read_failed": "El estado observado del cerrojo no fue coherente. Comprueba su posición física y vuelve a intentarlo, o salta la calibración.",
+      "unsupported_transport": "El dispositivo es accesible y su familia es compatible, pero no anuncia un protocolo local utilizable por Tapo Local. No respondió su interfaz antigua (TCP 9999) ni anunció KLAP o AES. Reinicia el dispositivo y vuelve a intentarlo; si persiste, incluye este mensaje en un informe de error.",
+      "unsupported_tpap": "El dispositivo anuncia un modo TPAP que Tapo Local todavía no puede autenticar de forma segura. Informa del modelo y firmware; no se envió una prueba de contraseña.",
+      "invalid_tpap_fingerprint": "Introduce una huella SHA-256 del certificado, verificada, de 64 dígitos hexadecimales, o déjala en blanco para la validación normal del certificado.",
+      "invalid_batch_selection": "Selecciona hasta 32 dispositivos encontrados o uno solo, no ambas opciones.",
+      "batch_credentials_incomplete": "Introduce los dos campos de la cuenta o deja ambos en blanco."
+    },
+    "abort": {
+      "already_configured": "Este dispositivo Tapo/Kasa ya está añadido. Abre su entrada existente para administrarlo o reconfigurarlo; añadir otra entrada puede invalidar la sesión de la cerradura.",
+      "no_devices_found": "No hay dispositivos disponibles en esta búsqueda; reinicia la configuración para volver a intentarlo.",
+      "scan_not_started": "No hay ninguna búsqueda en curso. Reinicia la configuración para buscar de nuevo.",
+      "experimental_identity_unverified": "No se pudo verificar la identidad de la cerradura experimental.",
+      "connection_updated": "Este dispositivo ya estaba añadido. Se verificaron y actualizaron sus ajustes de conexión; se conservaron las entidades existentes.",
+      "cannot_connect": "Tapo Local no pudo verificar el dispositivo en esta dirección. No se modificaron las entradas existentes.",
+      "unique_id_mismatch": "Respondió otro dispositivo en esa dirección. No se modificó la entrada existente.",
+      "reauth_successful": "Se actualizó la conexión del dispositivo.",
+      "reconfigure_successful": "Se actualizó la conexión del dispositivo.",
+      "already_in_progress": "Ya se está configurando este dispositivo.",
+      "lock_recovery_hint_saved": "Se registró una posible nueva dirección de la cerradura. Tapo Local la verificará con la sesión existente si falla la consulta de estado.",
+      "batch_complete": "Configuración en grupo finalizada: {added} añadidos, {pending} pendientes y {skipped} omitidos. Completa los pendientes en Dispositivos y servicios.",
+      "batch_failed": "La configuración en grupo se detuvo. Revisa las entradas existentes y las configuraciones pendientes antes de volver a intentarlo."
+    },
+    "progress": {
+      "scanning": "Buscando dispositivos Tapo/Kasa en la red solicitada",
+      "adding_devices": "Añadiendo dispositivos seleccionados"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opciones de Tapo Local",
+        "data": {
+          "poll_interval": "Intervalo de consulta (10–300 segundos)",
+          "lock_history_interval": "Intervalo del historial de acceso de la cerradura (10–3600 segundos)",
+          "camera_username": "Usuario de la cuenta local de la cámara",
+          "camera_password": "Contraseña de la cuenta local de la cámara",
+          "camera_clear_credentials": "Eliminar la cuenta local de cámara guardada",
+          "polling_preset": "Perfil de consulta",
+          "reset_preferences": "Restaurar preferencias predeterminadas",
+          "copy_preferences_from": "Copiar ajustes de un dispositivo coincidente",
+          "visible_optional_entities": "Entidades de configuración y diagnóstico visibles",
+          "maintenance_action": "Acción de mantenimiento",
+          "confirm_restart": "Confirmar el reinicio del dispositivo"
+        },
+        "data_description": {
+          "poll_interval": "Configura el intervalo de actualización programada por dispositivo. Todas las consultas programadas y solicitadas se limitan a un mínimo de 10 segundos entre consultas.",
+          "lock_history_interval": "Valor predeterminado: 120 segundos. El historial se lee durante una consulta normal cuando corresponde; valores menores no añaden consultas independientes. Las lecturas no admitidas o fallidas esperan al menos 600 segundos.",
+          "camera_username": "Utiliza la cuenta de cámara configurada en la aplicación Tapo, no la cuenta propietaria TP-Link. Deja ambos campos en blanco para conservar la cuenta actual.",
+          "camera_password": "Se guarda de forma privada y no se vuelve a mostrar.",
+          "camera_clear_credentials": "Elimina la cuenta de streaming guardada y la disponibilidad de la vista en directo.",
+          "polling_preset": "Los perfiles sustituyen el intervalo introducido. Personalizado utiliza el intervalo exacto seleccionado. El mínimo siempre es de 10 segundos.",
+          "reset_preferences": "Restablece las preferencias de consulta, historial, recuperación y PIR. No elimina credenciales, calibración, entidades ni preferencias del registro.",
+          "copy_preferences_from": "Copia únicamente las preferencias de consulta y las aplicables de historial o PIR. No copia credenciales, calibración, direcciones ni red de recuperación.",
+          "visible_optional_entities": "Oculta o muestra entidades opcionales en Home Assistant sin eliminarlas ni deshabilitarlas. Utiliza el registro de entidades para habilitar las deshabilitadas.",
+          "maintenance_action": "Prueba la conexión, inicia un registro de diagnóstico temporal o reinicia un dispositivo compatible sin guardar otros cambios.",
+          "confirm_restart": "Es obligatorio para reiniciar desde este formulario. Las automatizaciones existentes que usan botones de reinicio no se modifican."
+        },
+        "description": "Administra la comunicación local, las entidades opcionales y el mantenimiento. Restablecer, copiar y las acciones de mantenimiento se aplican por separado de otros cambios del formulario.",
+        "sections": {
+          "advanced": {
+            "name": "Ajustes avanzados",
+            "data": {
+              "failure_backoff": "Espera adaptativa tras fallos",
+              "close_connection_after_poll": "Reciclar la conexión PIR antigua tras consultar (experimental)",
+              "calibrate_lock_status": "Calibrar o recalibrar el estado de la cerradura",
+              "auto_recovery": "Recuperar automáticamente la IP de la cerradura (experimental)",
+              "recovery_network": "Red de recuperación (CIDR privado /24 o más pequeño, opcional)"
+            },
+            "data_description": {
+              "failure_backoff": "Al habilitarla, aumenta el tiempo de espera tras fallos de comunicación hasta 300 segundos.",
+              "close_connection_after_poll": "Cierra la conexión TCP XOR antigua después de cada consulta correcta. Desactivado de forma predeterminada; puede empeorar la fiabilidad y no es una solución de firmware confirmada.",
+              "calibrate_lock_status": "Confirma las posiciones físicas del cerrojo mediante lecturas locales de estado. Completar la calibración habilita el control normal de bloqueo y desbloqueo.",
+              "auto_recovery": "Tras fallos de conexión, busca en una red limitada la misma cerradura verificada. Activado de forma predeterminada salvo que se desactivara antes. Las pistas DHCP coincidentes no requieren búsqueda.",
+              "recovery_network": "Déjalo en blanco para usar una red válida de Home Assistant. Para una VLAN IoT enrutada, especifica su subred privada real, /24 o más pequeña."
+            }
+          }
+        }
+      },
+      "calibrate_lock_status": {
+        "title": "Calibrar el estado de la cerradura",
+        "description": "Paso {step} de 3. Con la puerta abierta, mueve manualmente el cerrojo a {position}. Confirma solo después de que se detenga. Tapo Local leerá la cerradura sin enviar ninguna orden.",
+        "data": {
+          "confirm": "He confirmado la posición física del cerrojo"
+        }
+      }
+    },
+    "error": {
+      "invalid_poll_interval": "Introduce un número entero entre 10 y 300 segundos.",
+      "invalid_recovery_network": "Introduce un CIDR IPv4 privado /24 o más pequeño, o déjalo en blanco.",
+      "calibration_identity": "No se pudo verificar la identidad existente de la cerradura. No se modificó la calibración.",
+      "calibration_confirmation": "Confirma la posición física del cerrojo antes de continuar.",
+      "calibration_read_failed": "La cerradura no indicó una posición esperada coherente. Comprueba la posición física y vuelve a intentarlo.",
+      "invalid_history_interval": "Introduce un número entero entre 10 y 3600 segundos.",
+      "camera_credentials_incomplete": "Introduce ambos campos de la cuenta local de cámara o selecciona eliminar sin introducir credenciales.",
+      "conflicting_preferences": "Elige solo una acción de restablecimiento, copia o mantenimiento. No la combines con cambios de credenciales o calibración.",
+      "invalid_preferences_source": "El dispositivo de origen ya no es compatible.",
+      "invalid_selection": "Una entidad ya no está disponible para esta entrada de configuración.",
+      "restart_confirmation": "Confirma el reinicio antes de continuar."
+    },
+    "abort": {
+      "maintenance_success": "La prueba de comunicación local fue correcta.",
+      "maintenance_failed": "El dispositivo no respondió correctamente. Si se solicitó un reinicio, no se repitió automáticamente.",
+      "trace_started": "Registro de diagnóstico activado durante 15 minutos. Descarga los diagnósticos antes de que caduque."
+    }
+  },
+  "issues": {
+    "python_kasa_dependency": {
+      "title": "Tapo Local no pudo preparar sus dependencias de ejecución",
+      "description": "Tapo Local requiere {requirement}. Home Assistant no pudo dejar el entorno de ejecución en funcionamiento. {detail}"
+    },
+    "persistent_connection_failure": {
+      "title": "Tapo Local no puede comunicarse con {device}",
+      "description": "Cinco consultas locales consecutivas fallaron o devolvieron un estado obsoleto. Comprueba la alimentación, la conexión Wi-Fi, la dirección y el acceso a la red local. Utiliza Reconfigurar o completa la autorización si corresponde. Esta reparación desaparece al restablecerse la comunicación."
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "lock": "Acceso: cerradura bloqueada",
+      "unlock": "Acceso: cerradura desbloqueada",
+      "access_failed": "Acceso: intento fallido",
+      "access": "Acceso: actividad",
+      "alarm": "Acceso: alarma",
+      "doorbell_ring": "Acceso: timbre sonó"
+    }
+  },
+  "selector": {
+    "polling_preset": {
+      "options": {
+        "custom": "Intervalo personalizado",
+        "responsive": "Rápido (10 segundos)",
+        "balanced": "Equilibrado (30 segundos)",
+        "battery_saver": "Ahorro de batería (120 segundos)"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "none": "Ninguna",
+        "test_connection": "Probar conexión",
+        "restart": "Reiniciar dispositivo",
+        "start_trace": "Iniciar registro de diagnóstico (15 minutos)"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "test_connection": {
+        "name": "Probar conexión"
+      }
+    },
+    "sensor": {
+      "poll_outcome": {
+        "name": "Estado de conexión"
+      },
+      "poll_last_success": {
+        "name": "Última consulta correcta"
+      },
+      "poll_last_duration_ms": {
+        "name": "Duración de consulta"
+      },
+      "poll_consecutive_failures": {
+        "name": "Consultas fallidas consecutivas"
+      },
+      "poll_last_recovery_result": {
+        "name": "Última recuperación de dirección"
+      },
+      "connection_protocol": {
+        "name": "Protocolo de conexión"
+      }
+    }
+  }
+}

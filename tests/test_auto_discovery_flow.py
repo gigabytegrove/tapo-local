@@ -18,6 +18,10 @@ class Vol:
     @staticmethod
     def Required(key):
         return key
+
+    @staticmethod
+    def Optional(key, **kwargs):
+        return key
     @staticmethod
     def In(values):
         return values
@@ -51,6 +55,7 @@ def make_flow():
         "DEFAULT_DISCOVERY_TARGET": "255.255.255.255",
         "USER_SCHEMA": {},
         "vol": Vol,
+        "cv": types.SimpleNamespace(multi_select=lambda values: values, string=str),
         "_LOGGER": types.SimpleNamespace(exception=lambda *args: None),
         "asyncio": asyncio,
         "validate_discovery_target": lambda x: x,

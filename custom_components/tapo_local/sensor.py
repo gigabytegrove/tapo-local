@@ -18,7 +18,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import is_experimental_lock_model, lock_base_model, safe_raw_lock_status
+from .const import CONF_ENCRYPTION_TYPE, CONF_TRANSPORT, TRANSPORT_XOR, is_experimental_lock_model, lock_base_model, safe_raw_lock_status
 from .lock_calibration import calibrated_label
 from .lock_access import as_datetime, DOORBELL_RING, MODELS
 from .coordinator import TPLinkLocalCoordinator
@@ -40,7 +40,9 @@ async def async_setup_entry(
         TPLinkPollDiagnostic(coordinator, "consecutive_failures", "Consecutive failed polls"),
     ]
 
+    entities.append(TPLinkConnectionProtocolSensor(coordinator))
     if coordinator.is_lock:
+        entities.append(TPLinkPollDiagnostic(coordinator, "last_recovery_result", "Last address recovery"))
         entities.append(TPLinkDLKLAPBatterySensor(coordinator))
         if coordinator.device.read_only:
             entities.append(TPLinkExperimentalRawStatusSensor(coordinator))
@@ -125,7 +127,8 @@ class TPLinkPollDiagnostic(TPLinkLocalEntity, SensorEntity):
     _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, metric, name):
-        super().__init__(coordinator, key=f"poll_{metric}", name=name)
+        super().__init__(coordinator, key=f"poll_{metric}", name=None)
+        self._attr_translation_key = f"poll_{metric}"
         self.metric = metric
         if metric == "last_success":
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -139,7 +142,30 @@ class TPLinkPollDiagnostic(TPLinkLocalEntity, SensorEntity):
 
     @property
     def native_value(self):
+        if self.metric == "last_recovery_result":
+            return getattr(self.coordinator, "last_recovery_result", "not_attempted")
         return getattr(self.coordinator.connection_health, self.metric)
+
+
+class TPLinkConnectionProtocolSensor(TPLinkLocalEntity, SensorEntity):
+    """Expose the selected transport from configuration, without any network read."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    _attr_translation_key = "connection_protocol"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator, key="connection_protocol", name=None)
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        data = self.coordinator.entry.data
+        return str(data.get(CONF_ENCRYPTION_TYPE) or data.get(CONF_TRANSPORT, TRANSPORT_XOR)).upper()
 
 
 class TPLinkDLKLAPBatterySensor(TPLinkLocalEntity, SensorEntity):
