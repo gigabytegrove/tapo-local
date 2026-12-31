@@ -1,21 +1,10 @@
 # Changelog
 
-## 0.8.9
-
-### Fixed
-
-- Restore the per-device polling interval range of 2–300 seconds for all supported devices. Previously configured intervals below 10 seconds work again without re-adding devices. The default remains 10 seconds for ordinary devices and 30 seconds for locks.
-- Keep scheduled and requested state refreshes serialized per device, including after reloads and failed polls, with a two-second minimum quiet period.
-
-### Upgrade notes
-
-Update through HACS and restart Home Assistant. Open the individual device's Configure options to select its polling interval. If a shorter value was replaced by 10 seconds while saving options in 0.8.8, select the desired value again. Faster polling increases device and network load; choose a suitable interval for each device.
-
 ## 0.8.8
 
 ### Added
 
-- Per-device polling can be configured from 10 to 300 seconds. The ordinary device default is now 10 seconds; locks retain their 30-second default. Existing shorter intervals are clamped. Scheduled and manually requested state refreshes share a per-device rate limiter, including after a config-entry reload; failed polls also observe the minimum.
+- Per-device polling can be configured from 2 to 300 seconds. The ordinary device default is now 10 seconds; locks retain their 30-second default. Previously configured intervals of two seconds or longer are preserved. Scheduled and manually requested state refreshes share a per-device rate limiter, including after a config-entry reload; failed polls also observe the minimum.
 - Legacy Kasa motion switches now expose Motion inactivity timeout in milliseconds (5000–1800000), when the device reports the native PIR timeout. It controls the switch's hardware lighting behavior, not the Home Assistant motion binary sensor.
 - Safe restart restarts a supported PIR switch, waits for it to return, verifies its identity and rearms the PIR only if it was enabled before restart. The ordinary Restart button is unchanged.
 - An optional per-device Recycle legacy PIR connection after polling setting closes the XOR TCP socket after successful polls without discarding cached features. Off by default; not applied to non-PIR, KLAP or lock devices.
