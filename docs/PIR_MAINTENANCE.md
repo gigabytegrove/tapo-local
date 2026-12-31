@@ -6,7 +6,7 @@ Applies to legacy XOR/TCP devices with an initialized python-kasa IotMotion modu
 - Safe restart: use this instead of ordinary Restart if PIR becomes disarmed after a reboot. It sends one reboot, waits up to 120 seconds for the same MAC to respond, and toggles PIR off and on only if it was initially enabled. Do not press repeatedly. If an error occurs, check the switch and manually restore PIR as needed.
 - Connection recycling (experimental): enable through the device's Tapo Local Configure options only when investigating legacy motion-switch polling problems. Off by default. It closes the XOR TCP connection after a successful poll, under the protocol query lock. It does not change poll cadence or prevent every firmware freeze. Disable it if reliability worsens.
 
-Motion reporting remains polled. The per-device polling interval is configurable from 10 to 300 seconds. Existing shorter intervals are clamped to 10 seconds, and requested state refreshes respect the same hard minimum. No global monkey-patches, new cloud services, credentials or changes to other devices are introduced.
+Motion reporting remains polled. The per-device polling interval is configurable from 2 to 300 seconds. Existing intervals within that range are preserved, and requested state refreshes respect the same hard minimum. No global monkey-patches, new cloud services, credentials or changes to other devices are introduced.
 
 ## Hardware validation
 

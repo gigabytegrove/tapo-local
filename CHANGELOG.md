@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.9
+
+### Fixed
+
+- Restore the per-device polling interval range of 2–300 seconds for all supported devices. Previously configured intervals below 10 seconds work again without re-adding devices. The default remains 10 seconds for ordinary devices and 30 seconds for locks.
+- Keep scheduled and requested state refreshes serialized per device, including after reloads and failed polls, with a two-second minimum quiet period.
+
+### Upgrade notes
+
+Update through HACS and restart Home Assistant. Open the individual device's Configure options to select its polling interval. If a shorter value was replaced by 10 seconds while saving options in 0.8.8, select the desired value again. Faster polling increases device and network load; choose a suitable interval for each device.
+
 ## 0.8.8
 
 ### Added

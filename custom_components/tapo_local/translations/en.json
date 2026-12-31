@@ -124,14 +124,14 @@
       "init": {
         "title": "Tapo Local options",
         "data": {
-          "poll_interval": "Polling interval (10–300 seconds)",
+          "poll_interval": "Polling interval (2–300 seconds)",
           "close_connection_after_poll": "Recycle legacy PIR connection after polling (experimental)",
           "auto_recovery": "Automatically recover lock IP address (experimental)",
           "recovery_network": "Recovery network (optional private /24 or smaller CIDR)",
           "calibrate_lock_status": "Calibrate or recalibrate lock status"
         },
         "data_description": {
-          "poll_interval": "Set the per-device scheduled refresh interval. All scheduled and requested state refreshes are rate-limited to at least 10 seconds between polls.",
+          "poll_interval": "Set the per-device scheduled refresh interval. All scheduled and requested state refreshes are rate-limited to at least 2 seconds between polls.",
           "close_connection_after_poll": "Close the legacy XOR TCP socket after each successful poll. Off by default; may worsen reliability and is not a confirmed firmware fix.",
           "auto_recovery": "After repeated connection failures, try to find the same verified lock without re-pairing. Off by default.",
           "recovery_network": "Leave blank for an eligible Home Assistant network. For a routed IoT VLAN, specify its actual private subnet, /24 or smaller.",
@@ -147,7 +147,7 @@
       }
     },
     "error": {
-      "invalid_poll_interval": "Enter a whole number from 10 to 300 seconds.",
+      "invalid_poll_interval": "Enter a whole number from 2 to 300 seconds.",
       "invalid_recovery_network": "Enter a private IPv4 CIDR of /24 or smaller, or leave blank.",
       "calibration_identity": "The existing lock identity could not be verified. Calibration was not changed.",
       "calibration_confirmation": "Confirm the physical bolt position before continuing.",
