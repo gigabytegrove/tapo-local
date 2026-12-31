@@ -32,6 +32,7 @@ from .const import (
     CONF_LOGIN_VERSION,
     CONF_MAC,
     CONF_POLL_INTERVAL,
+    CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_AUTO_RECOVERY,
     CONF_RECOVERY_NETWORK,
     CONF_SESSION,
@@ -64,6 +65,7 @@ from .discovery import (
 )
 from .network_scan import async_scan_selected_networks, validate_discovery_target
 from .lock_recovery import validate_recovery_network
+from .polling import normalize_poll_interval, validate_poll_interval
 from .transport_migration import (
     STATUS_UNREACHABLE,
     async_check_transport,
@@ -1770,15 +1772,33 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         can_calibrate = is_lock and is_experimental_lock_model(
             self.config_entry.data.get("model")
         )
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        can_recycle_pir = not is_lock and (
+            bool(getattr(getattr(runtime, "device", None), "supports_pir_maintenance", False))
+            or self.config_entry.options.get(CONF_CLOSE_CONNECTION_AFTER_POLL) is True
+        )
+        default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
         errors: dict[str, str] = {}
         if user_input is not None:
             user_input = dict(user_input)
+            if CONF_POLL_INTERVAL in user_input:
+                try:
+                    user_input[CONF_POLL_INTERVAL] = validate_poll_interval(
+                        user_input[CONF_POLL_INTERVAL]
+                    )
+                except ValueError:
+                    errors[CONF_POLL_INTERVAL] = "invalid_poll_interval"
+            if not can_recycle_pir:
+                user_input.pop(CONF_CLOSE_CONNECTION_AFTER_POLL, None)
             calibrate = user_input.pop("calibrate_lock_status", False)
             # Ignore and retire the legacy separate control switch.
             user_input.pop(CONF_EXPERIMENTAL_CONTROL, None)
             saved_options = dict(self.config_entry.options)
             saved_options.pop(CONF_EXPERIMENTAL_CONTROL, None)
-            if calibrate:
+            saved_options[CONF_POLL_INTERVAL] = normalize_poll_interval(
+                saved_options.get(CONF_POLL_INTERVAL, default), default
+            )
+            if calibrate and not errors:
                 binding = identity_binding(self.config_entry)
                 if not can_calibrate or binding is None:
                     errors["base"] = "calibration_identity"
@@ -1805,15 +1825,20 @@ class TPLinkLocalOptionsFlow(config_entries.OptionsFlowWithReload):
                 )
 
         values = user_input if user_input is not None else self.config_entry.options
-        default = DEFAULT_LOCK_POLL_INTERVAL if is_lock else DEFAULT_POLL_INTERVAL
         fields = {
             vol.Required(
-                CONF_POLL_INTERVAL, default=int(values.get(CONF_POLL_INTERVAL, default))
+                CONF_POLL_INTERVAL,
+                default=normalize_poll_interval(values.get(CONF_POLL_INTERVAL, default), default),
             ): vol.All(
                 vol.Coerce(int),
                 vol.Range(min=MIN_POLL_INTERVAL, max=MAX_POLL_INTERVAL),
             ),
         }
+        if can_recycle_pir:
+            fields[vol.Optional(
+                CONF_CLOSE_CONNECTION_AFTER_POLL,
+                default=bool(values.get(CONF_CLOSE_CONNECTION_AFTER_POLL, False)),
+            )] = bool
         if can_calibrate:
             fields[vol.Optional(
                 "calibrate_lock_status", default=False

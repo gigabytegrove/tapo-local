@@ -15,7 +15,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     CONF_POLL_INTERVAL,
+    CONF_CLOSE_CONNECTION_AFTER_POLL,
     CONF_TRANSPORT,
+    DOMAIN,
     DEFAULT_LOCK_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
     TRANSPORT_DLKLAP,
@@ -24,6 +26,7 @@ from .const import (
 from .dlklap_backend import DLKLAPConnectionError
 from .errors import TPLinkLocalAuthError, TPLinkLocalRuntimeError
 from .lock_recovery import LockAddressRecovery
+from .polling import PollGate, normalize_poll_interval
 from .const import lock_base_model
 from .lock_access import LockAccessReader, MODELS
 from .discovery import DISCOVERY_SUPPORTED
@@ -31,6 +34,7 @@ from .lock_session_store import LockSessionStore
 from .transport_migration import async_check_transport, device_label, entry_mac
 
 _LOGGER = logging.getLogger(__name__)
+_POLL_GATES_KEY = f"{DOMAIN}_poll_gates"
 
 # DLKLAP locks are battery-powered Wi-Fi devices. A single missed LAN poll should not
 # immediately make every Home Assistant entity unavailable. Retain the last
@@ -63,6 +67,10 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.model = str(entry.data.get("model", "Unknown"))
         self.is_lock = entry.data.get(CONF_TRANSPORT) == TRANSPORT_DLKLAP
         self.has_pir = False
+        if not self.is_lock and hasattr(device, "close_connection_after_poll"):
+            device.close_connection_after_poll = (
+                entry.options.get(CONF_CLOSE_CONNECTION_AFTER_POLL) is True
+            )
         self._last_good_data: dict[str, Any] | None = None
         self._consecutive_connection_failures = 0
         self._consecutive_auth_failures = 0
@@ -77,9 +85,16 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         default_interval = (
             DEFAULT_LOCK_POLL_INTERVAL if self.is_lock else DEFAULT_POLL_INTERVAL
         )
-        poll_interval = int(
-            entry.options.get(CONF_POLL_INTERVAL, default_interval)
+        poll_interval = normalize_poll_interval(
+            entry.options.get(CONF_POLL_INTERVAL, default_interval), default_interval
         )
+        # Keep the rate limiter across config-entry reloads, reconfiguration
+        # and transport migration. All child entities share this device gate.
+        gates = hass.data.setdefault(_POLL_GATES_KEY, {})
+        gate_key = entry.unique_id or entry.entry_id
+        if gate_key not in gates:
+            gates[gate_key] = PollGate()
+        self._poll_gate = gates[gate_key]
 
         super().__init__(
             hass,
@@ -128,6 +143,12 @@ class TPLinkLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
     async def _async_update_data(self) -> dict[str, Any]:
+        # Scheduled, explicit and service-triggered coordinator refreshes all
+        # take the same slot, including the first refresh after a reload.
+        async with self._poll_gate.slot():
+            return await self._async_poll_data()
+
+    async def _async_poll_data(self) -> dict[str, Any]:
         try:
             data = await self.device.get_state()
         except DLKLAPConnectionError as exc:

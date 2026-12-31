@@ -14,6 +14,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from .const import DOMAIN
 from .coordinator import TPLinkLocalCoordinator
 from .entity import TPLinkLocalEntity
+from .device_registry_compat import parent_device_link
 
 
 MANUAL_FEATURE_IDS = {
@@ -123,7 +124,7 @@ class TPLinkKasaFeatureEntity(TPLinkLocalEntity):
             name=self.target.alias,
             manufacturer="TP-Link",
             model=self.target.model,
-            via_device_id=parent.id,
+            **parent_device_link(registry, (DOMAIN, parent_id), parent.id),
         )
 
     async def async_set_feature(self, value: Any = None) -> None:

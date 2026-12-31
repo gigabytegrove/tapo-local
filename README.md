@@ -31,6 +31,11 @@
 
 ## What can I use it for?
 
+**Polling:** Configure each device's scheduled polling interval (2–300 seconds) through Settings → Devices & services → Tapo Local → Configure. Standard devices default to 10 seconds and locks to 30 seconds. Existing per-device settings from 2 to 300 seconds are preserved; requested refreshes wait at least 2 seconds after the previous state poll. Explicit control, setup, recovery and command verification remain separate from routine state polling.
+
+**Legacy Kasa PIR motion switches:** Tapo Local exposes live motion, sensitivity, range, enable/disable and signal diagnostics. Since 0.8.8, supported legacy XOR motion switches also expose Motion inactivity timeout (milliseconds) and Safe restart, which rearms an already-enabled PIR after restarting the same verified device. Connection recycling is optional per device, off by default and experimental; it is not a proven fix for firmware lockups. See [PIR maintenance](docs/PIR_MAINTENANCE.md).
+
+
 You can add compatible smart switches, plugs, lights, fans, and sensors to Home Assistant. Supported locks appear as normal Home Assistant lock entities. Your Home Assistant automations can then use those entities.
 
 The device model and firmware matter. See the [supported-device list](SUPPORTED_DEVICES.md) for models and what has actually been tested with this integration. A model listed as supported by the underlying python-kasa library is **not** the same as a model tested here on physical hardware.

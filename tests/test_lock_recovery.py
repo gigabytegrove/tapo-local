@@ -283,7 +283,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
         method = next(
             node for node in cls.body
-            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_async_update_data"
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_async_poll_data"
         )
 
         class UpdateFailed(Exception):
@@ -301,7 +301,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.fix_missing_locations(ast.Module(
             body=[method], type_ignores=[]
         )), str(source), "exec"), namespace)
-        self.poll = namespace["_async_update_data"]
+        self.poll = namespace["_async_poll_data"]
         self.old_data = {"sysinfo": {"model": "DL100", "lock_status": 0}}
         self.new_data = {"sysinfo": {"model": "DL100", "lock_status": 1}}
         self.coordinator = types.SimpleNamespace(
